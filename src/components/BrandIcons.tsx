@@ -3,10 +3,12 @@ import React from 'react';
 export function BrandWordmark({
   compact = false,
   showText = false,
+  scrollText = false,
 }: {
   variant?: 'light' | 'dark';
   compact?: boolean;
   showText?: boolean;
+  scrollText?: boolean;
 }) {
   return (
     <span className={`ar-logo-mark ${compact ? 'ar-logo-mark--compact' : ''}`}>
@@ -17,7 +19,11 @@ export function BrandWordmark({
         height={422}
         className="ar-logo-img"
       />
-      {showText && <span className="ar-logo-text">KB Ar-Rahman</span>}
+      {(showText || scrollText) && (
+        <span className={`ar-logo-text ${scrollText ? 'ar-logo-text--scroll' : ''}`}>
+          {scrollText ? 'KB-Arrahman' : 'KB Ar-Rahman'}
+        </span>
+      )}
     </span>
   );
 }

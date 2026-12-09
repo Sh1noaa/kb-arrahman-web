@@ -106,7 +106,7 @@ export function LandingHeader({ activeSection }: LandingHeaderProps) {
       >
         <div className="container header-bar">
           <a href="#beranda" className="header-logo-link" aria-label="KB Ar-Rahman, kembali ke beranda">
-            <BrandWordmark variant="light" />
+            <BrandWordmark variant="light" scrollText />
           </a>
 
           <nav className="nav-center" aria-label="Navigasi utama">

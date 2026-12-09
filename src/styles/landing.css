@@ -176,6 +176,28 @@
   flex-shrink: 0;
 }
 
+.ar-logo-text--scroll {
+  display: inline-block;
+  overflow: hidden;
+  white-space: nowrap;
+  max-width: 0;
+  opacity: 0;
+  margin-left: -10px;
+  font-size: clamp(0.95rem, 2.6vw, 1.12rem);
+  font-weight: 800;
+  color: var(--things-navy-deep);
+  transition:
+    max-width 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.25s ease,
+    margin-left 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.site-header.is-scrolled .ar-logo-text--scroll {
+  max-width: 180px;
+  opacity: 1;
+  margin-left: 0;
+}
+
 .nav-center {
   display: none;
   align-items: center;

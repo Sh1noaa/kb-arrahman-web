@@ -1,8 +1,8 @@
 node_modules/
 dist/
 dist-server/
-data/
-uploads/
+/data/
+/uploads/
 .env
 .env.local
 .playwright-mcp/

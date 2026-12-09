@@ -33,7 +33,7 @@ const TAB_META: Record<AdminTab, { title: string; subtitle: string }> = {
   },
   spmb: {
     title: 'Data Pendaftaran SPMB',
-    subtitle: 'Tinjau biodata, periksa berkas KK & KTP, ubah status, dan ekspor CSV.',
+    subtitle: 'Tinjau biodata, periksa berkas KK & KTP, ubah status, dan ekspor Excel / CSV.',
   },
   docs: {
     title: 'Manajemen Dokumentasi',

@@ -22,6 +22,7 @@ import {
   USE_BLOB_STORAGE,
   type MediaFolder,
 } from './storage.js';
+import { buildSpmbCsv, buildSpmbExcelBuffer, type SpmbExportRow } from './exportSpmb.js';
 import {
   generateSessionToken,
   hashPassword,
@@ -834,64 +835,31 @@ app.get('/api/admin/spmb', requireAdmin, (req, res) => {
   res.json({ items });
 });
 
-app.get('/api/admin/spmb/export/csv', requireAdmin, (_req, res) => {
-  const items = db.prepare('SELECT * FROM spmb_requests ORDER BY id DESC').all();
-  const headers = [
-    'Kode Pendaftaran',
-    'Status',
-    'Tanggal Daftar',
-    'Nama Lengkap Anak',
-    'Nama Panggilan',
-    'Tempat Lahir Anak',
-    'Tanggal Lahir Anak',
-    'Jenis Kelamin',
-    'Agama Anak',
-    'Anak Ke',
-    'Alamat Rumah',
-    'Kewarganegaraan',
-    'Nama Lengkap Ortu/Wali',
-    'Tempat Lahir Ortu/Wali',
-    'Tanggal Lahir Ortu/Wali',
-    'Agama Ortu/Wali',
-    'Nomor Telepon',
-    'Pekerjaan Ortu/Wali',
-    'Pendidikan Terakhir Ortu/Wali',
-    'Catatan Admin',
-  ];
-
-  const lines = [headers.map(csvSafeCell).join(',')];
-  for (const r of items) {
-    lines.push(
-      [
-        r.kode_pendaftaran,
-        r.status,
-        r.created_at,
-        r.nama_lengkap,
-        r.nama_panggilan,
-        r.tempat_lahir,
-        r.tanggal_lahir,
-        r.jenis_kelamin,
-        r.agama,
-        r.anak_ke,
-        r.alamat_lengkap,
-        r.kewarganegaraan || 'Indonesia',
-        r.nama_ortu || r.nama_ibu || r.nama_ayah,
-        r.tempat_lahir_ortu || '',
-        r.tanggal_lahir_ortu || '',
-        r.agama_ortu || '',
-        r.no_hp_ortu,
-        r.pekerjaan_ortu || r.pekerjaan_ibu || r.pekerjaan_ayah || '',
-        r.pendidikan_ortu || '',
-        r.catatan_admin,
-      ]
-        .map(csvSafeCell)
-        .join(',')
+app.get('/api/admin/spmb/export/xlsx', requireAdmin, async (_req, res) => {
+  try {
+    const items = db
+      .prepare('SELECT * FROM spmb_requests ORDER BY id DESC')
+      .all() as unknown as SpmbExportRow[];
+    const buffer = await buildSpmbExcelBuffer(items);
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     );
+    res.setHeader('Content-Disposition', 'attachment; filename="Data-SPMB-KB-ArRahman.xlsx"');
+    res.send(buffer);
+  } catch (err) {
+    console.error('Excel export failed:', err);
+    res.status(500).json({ error: 'Gagal membuat file Excel data SPMB.' });
   }
+});
 
-  const csv = `\uFEFF${lines.join('\r\n')}`;
+app.get('/api/admin/spmb/export/csv', requireAdmin, (_req, res) => {
+  const items = db
+    .prepare('SELECT * FROM spmb_requests ORDER BY id DESC')
+    .all() as unknown as SpmbExportRow[];
+  const csv = buildSpmbCsv(items);
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', 'attachment; filename="data-spmb-kb-arrahman.csv"');
+  res.setHeader('Content-Disposition', 'attachment; filename="Data-SPMB-KB-ArRahman.csv"');
   res.send(csv);
 });
 

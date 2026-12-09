@@ -172,14 +172,24 @@ export function AdminSpmbTab({
             Tinjau biodata anak, periksa berkas KK &amp; KTP orang tua, dan ubah status verifikasi.
           </p>
         </div>
-        <a
-          href="/api/admin/spmb/export/csv"
-          className="btn admin-btn-sky btn-sm"
-          download="data-spmb-kb-arrahman.csv"
-        >
-          <DownloadIcon />
-          <span>Unduh CSV</span>
-        </a>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          <a
+            href="/api/admin/spmb/export/xlsx"
+            className="btn admin-btn-emerald btn-sm"
+            download="Data-SPMB-KB-ArRahman.xlsx"
+          >
+            <DownloadIcon />
+            <span>Unduh Excel</span>
+          </a>
+          <a
+            href="/api/admin/spmb/export/csv"
+            className="btn admin-btn-soft btn-sm"
+            download="Data-SPMB-KB-ArRahman.csv"
+          >
+            <DownloadIcon />
+            <span>CSV</span>
+          </a>
+        </div>
       </div>
 
       <div className="admin-filters-row">

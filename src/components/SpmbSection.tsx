@@ -665,8 +665,8 @@ export function SpmbSection() {
             <img
               src="/images/elements/kids-group-3d.png"
               alt="Ilustrasi 3D lima anak ceria melambaikan tangan menyambut calon peserta didik KB Ar-Rahman"
-              width={583}
-              height={404}
+              width={1024}
+              height={678}
               loading="lazy"
               className="ar-invite-kids"
             />

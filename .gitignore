@@ -1,0 +1,11 @@
+node_modules/
+dist/
+dist-server/
+data/
+uploads/
+.env
+.env.local
+.playwright-mcp/
+.vercel/
+public/images/stickers/
+*.log

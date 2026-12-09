@@ -1007,6 +1007,17 @@ export function SpmbSection() {
                   </div>
                 </dl>
 
+                <div className="receipt-guide-box no-print">
+                  <strong>Langkah Daftar Ulang:</strong>
+                  <p>
+                    Bawa fotokopi fisik <strong>KK &amp; KTP Orang Tua</strong> ke{' '}
+                    <strong>{SCHOOL_INFO.nama}</strong> ({SCHOOL_INFO.alamat},{' '}
+                    {SCHOOL_INFO.kabupaten}) pada hari <strong>{SCHOOL_INFO.jadwalHari}</strong>{' '}
+                    pukul <strong>{SCHOOL_INFO.jadwalJam}</strong>, atau pantau status melalui
+                    kolom cek kode pendaftaran.
+                  </p>
+                </div>
+
                 <div className="no-print" style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                   <button
                     type="button"

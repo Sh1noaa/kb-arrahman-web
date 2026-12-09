@@ -3,7 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { hashPassword } from './auth.js';
-import { downloadDbSnapshot, uploadDbSnapshot, USE_BLOB_STORAGE } from './storage.js';
+import {
+  DbConflictError,
+  downloadDbSnapshot,
+  uploadDbSnapshot,
+  USE_BLOB_STORAGE,
+} from './storage.js';
 
 export const IS_VERCEL = Boolean(process.env.VERCEL);
 export const ROOT_DIR = path.resolve(import.meta.dirname, '..');
@@ -70,7 +75,50 @@ export function syncDbFromRemote(force = false): Promise<void> {
 export function syncDbToRemote(): Promise<void> {
   if (!USE_BLOB_STORAGE) return Promise.resolve();
   return runSerialized(async () => {
-    lastBlobEtag = await uploadDbSnapshot(dbPath);
+    try {
+      lastBlobEtag = await uploadDbSnapshot(dbPath, lastBlobEtag);
+    } catch (err) {
+      if (err instanceof DbConflictError) {
+        // Fallback: upload without stale ETag if caller already committed outside retry loop
+        lastBlobEtag = await uploadDbSnapshot(dbPath);
+        return;
+      }
+      throw err;
+    }
+  });
+}
+
+export function commitDbMutation<T>(fn: () => T): Promise<T> {
+  if (!USE_BLOB_STORAGE) {
+    return Promise.resolve(fn());
+  }
+  return runSerialized(async () => {
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const result = fn();
+      try {
+        lastBlobEtag = await uploadDbSnapshot(dbPath, lastBlobEtag);
+        return result;
+      } catch (err) {
+        if (err instanceof DbConflictError && attempt < maxAttempts) {
+          const snap = await downloadDbSnapshot(dbPath, undefined);
+          if (snap.exists && snap.changed) {
+            try {
+              db.close();
+            } catch {
+              // Ignore already-closed handle
+            }
+            fs.renameSync(`${dbPath}.download`, dbPath);
+            db = new DatabaseSync(dbPath);
+            lastBlobEtag = snap.etag;
+            initDatabase();
+          }
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw new Error('Gagal menyimpan perubahan karena konflik data bersamaan.');
   });
 }
 

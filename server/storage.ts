@@ -129,14 +129,37 @@ export async function downloadDbSnapshot(
   return { changed: true, etag: result.blob.etag, exists: true };
 }
 
-export async function uploadDbSnapshot(dbPath: string): Promise<string | undefined> {
+export class DbConflictError extends Error {
+  constructor(message = 'Database snapshot was updated concurrently by another request.') {
+    super(message);
+    this.name = 'DbConflictError';
+  }
+}
+
+export async function uploadDbSnapshot(
+  dbPath: string,
+  expectedEtag?: string
+): Promise<string | undefined> {
   if (!USE_BLOB_STORAGE || !fs.existsSync(dbPath)) return undefined;
   const buffer = fs.readFileSync(dbPath);
-  const blob = await put(DB_BLOB_KEY, buffer, {
-    access: 'private',
-    addRandomSuffix: false,
-    allowOverwrite: true,
-    contentType: 'application/x-sqlite3',
-  });
-  return blob.etag;
+  try {
+    const blob = await put(DB_BLOB_KEY, buffer, {
+      access: 'private',
+      addRandomSuffix: false,
+      allowOverwrite: true,
+      ...(expectedEtag ? { ifMatch: expectedEtag } : {}),
+      contentType: 'application/x-sqlite3',
+    });
+    return blob.etag;
+  } catch (err) {
+    const name = err instanceof Error ? err.name : '';
+    const msg = err instanceof Error ? err.message : '';
+    if (
+      name === 'BlobPreconditionFailedError' ||
+      /precondition|412|etag/i.test(msg)
+    ) {
+      throw new DbConflictError(msg);
+    }
+    throw err;
+  }
 }

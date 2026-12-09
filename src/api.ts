@@ -135,9 +135,11 @@ export async function fetchAdminSummary(): Promise<AdminSummary> {
 export async function fetchAdminSpmb(params?: {
   status?: string;
   q?: string;
+  year?: string;
 }): Promise<SpmbRequestItem[]> {
   const search = new URLSearchParams();
   if (params?.status && params.status !== 'Semua') search.set('status', params.status);
+  if (params?.year && params.year !== 'Semua') search.set('year', params.year);
   if (params?.q) search.set('q', params.q);
   const qs = search.toString() ? `?${search.toString()}` : '';
   const res = await fetch(`/api/admin/spmb${qs}`, { credentials: 'include' });
@@ -145,9 +147,30 @@ export async function fetchAdminSpmb(params?: {
   return data.items;
 }
 
+export interface UpdateAdminSpmbPayload {
+  status: SpmbStatus;
+  catatan_admin: string;
+  nama_lengkap?: string;
+  nama_panggilan?: string;
+  tempat_lahir?: string;
+  tanggal_lahir?: string;
+  jenis_kelamin?: string;
+  agama?: string;
+  anak_ke?: number;
+  kewarganegaraan?: string;
+  alamat_lengkap?: string;
+  nama_ortu?: string;
+  tempat_lahir_ortu?: string;
+  tanggal_lahir_ortu?: string;
+  agama_ortu?: string;
+  no_hp_ortu?: string;
+  pekerjaan_ortu?: string;
+  pendidikan_ortu?: string;
+}
+
 export async function updateAdminSpmb(
   id: number,
-  payload: { status: SpmbStatus; catatan_admin: string }
+  payload: UpdateAdminSpmbPayload
 ): Promise<{ item: SpmbRequestItem; message: string }> {
   const res = await fetch(`/api/admin/spmb/${id}`, {
     method: 'PATCH',

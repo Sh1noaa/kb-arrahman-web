@@ -350,6 +350,7 @@ export function AdminAccountTab({ admin, onUpdated, onNotify }: AdminAccountTabP
             <input
               id="acc-user"
               type="text"
+              autoComplete="username"
               required
               className="input"
               value={username}
@@ -363,6 +364,7 @@ export function AdminAccountTab({ admin, onUpdated, onNotify }: AdminAccountTabP
             <input
               id="acc-curr"
               type="password"
+              autoComplete="current-password"
               required
               className="input"
               value={currentPassword}
@@ -374,6 +376,7 @@ export function AdminAccountTab({ admin, onUpdated, onNotify }: AdminAccountTabP
             <input
               id="acc-new"
               type="password"
+              autoComplete="new-password"
               className="input"
               placeholder="Minimal 8 karakter"
               value={newPassword}
@@ -385,6 +388,7 @@ export function AdminAccountTab({ admin, onUpdated, onNotify }: AdminAccountTabP
             <input
               id="acc-conf"
               type="password"
+              autoComplete="new-password"
               className="input"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}

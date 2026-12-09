@@ -105,15 +105,42 @@ export function isWaAutoNotifyConfigured(cfg: WaConfig = getWaConfig()): boolean
   return false;
 }
 
+function isPrivateHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    h === 'localhost' ||
+    h === '0.0.0.0' ||
+    h === '::1' ||
+    h.endsWith('.local') ||
+    h.endsWith('.internal')
+  ) {
+    return true;
+  }
+  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (m) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+  }
+  if (/^(fc|fd|fe80)/i.test(h)) return true;
+  return false;
+}
+
 export function isSafeWebhookUrl(raw: string): boolean {
   try {
     const u = new URL(raw);
+    const host = u.hostname.toLowerCase();
     if (u.protocol === 'https:') {
-      const host = u.hostname.toLowerCase();
-      if (host === '169.254.169.254' || host.endsWith('.internal')) return false;
-      return true;
+      return !isPrivateHost(host);
     }
-    if (u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1')) {
+    if (
+      process.env.NODE_ENV !== 'production' &&
+      u.protocol === 'http:' &&
+      (host === 'localhost' || host === '127.0.0.1')
+    ) {
       return true;
     }
     return false;

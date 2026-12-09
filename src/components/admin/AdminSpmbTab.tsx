@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { deleteAdminSpmb, fetchAdminSpmb, updateAdminSpmb } from '../../api';
 import { formatDateTimeID, formatTanggalID, SPMB_STATUSES } from '../../data/schoolData';
-import { CustomSelect } from '../CustomSelect';
+import { CustomSelect, type CustomSelectOption } from '../CustomSelect';
 import {
   DownloadIcon,
+  EditIcon,
   ExternalIcon,
   EyeIcon,
   RefreshIcon,
@@ -44,6 +45,63 @@ const FILE_FIELDS: Array<{ key: 'file_kk' | 'file_ktp_ortu'; label: string }> = 
   { key: 'file_ktp_ortu', label: 'Fotocopy KTP Orang Tua / Wali' },
 ];
 
+interface EditBiodataDraft {
+  nama_lengkap: string;
+  nama_panggilan: string;
+  tempat_lahir: string;
+  tanggal_lahir: string;
+  jenis_kelamin: string;
+  agama: string;
+  anak_ke: string;
+  kewarganegaraan: string;
+  alamat_lengkap: string;
+  nama_ortu: string;
+  tempat_lahir_ortu: string;
+  tanggal_lahir_ortu: string;
+  agama_ortu: string;
+  no_hp_ortu: string;
+  pekerjaan_ortu: string;
+  pendidikan_ortu: string;
+}
+
+const GENDER_SELECT_OPTIONS: CustomSelectOption[] = [
+  {
+    value: 'Laki-laki',
+    label: 'Laki-laki',
+    accentBg: '#ddf1ff',
+    accentColor: '#0d63ad',
+    icon: <span style={{ fontWeight: 800, fontSize: '0.78rem' }}>L</span>,
+  },
+  {
+    value: 'Perempuan',
+    label: 'Perempuan',
+    accentBg: '#ffe6ee',
+    accentColor: '#b0244e',
+    icon: <span style={{ fontWeight: 800, fontSize: '0.78rem' }}>P</span>,
+  },
+];
+
+function draftFromItem(item: SpmbRequestItem): EditBiodataDraft {
+  return {
+    nama_lengkap: item.nama_lengkap || '',
+    nama_panggilan: item.nama_panggilan || '',
+    tempat_lahir: item.tempat_lahir || '',
+    tanggal_lahir: item.tanggal_lahir || '',
+    jenis_kelamin: item.jenis_kelamin || 'Laki-laki',
+    agama: item.agama || 'Islam',
+    anak_ke: String(item.anak_ke || 1),
+    kewarganegaraan: item.kewarganegaraan || 'Indonesia',
+    alamat_lengkap: item.alamat_lengkap || '',
+    nama_ortu: item.nama_ortu || item.nama_ibu || item.nama_ayah || '',
+    tempat_lahir_ortu: item.tempat_lahir_ortu || '',
+    tanggal_lahir_ortu: item.tanggal_lahir_ortu || '',
+    agama_ortu: item.agama_ortu || 'Islam',
+    no_hp_ortu: item.no_hp_ortu || '',
+    pekerjaan_ortu: item.pekerjaan_ortu || item.pekerjaan_ibu || item.pekerjaan_ayah || '',
+    pendidikan_ortu: item.pendidikan_ortu || 'SMA / SMK / Sederajat',
+  };
+}
+
 export function AdminSpmbTab({
   onNotify,
   onDataChanged,
@@ -57,9 +115,12 @@ export function AdminSpmbTab({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('Semua');
+  const [yearFilter, setYearFilter] = useState<string>('Semua');
   const [search, setSearch] = useState('');
 
   const [selected, setSelected] = useState<SpmbRequestItem | null>(null);
+  const [editingBio, setEditingBio] = useState(false);
+  const [bioDraft, setBioDraft] = useState<EditBiodataDraft | null>(null);
   const [editStatus, setEditStatus] = useState<SpmbStatus>('Menunggu');
   const [editNote, setEditNote] = useState('');
   const [saving, setSaving] = useState(false);
@@ -68,18 +129,57 @@ export function AdminSpmbTab({
   const [deleting, setDeleting] = useState(false);
   const closeDetailRef = useRef<HTMLButtonElement>(null);
 
+  const yearOptions = useMemo<CustomSelectOption[]>(() => {
+    const currentYear = String(new Date().getFullYear());
+    const years = new Set<string>([currentYear]);
+    for (const it of items) {
+      const y = String(it.created_at || '').slice(0, 4);
+      if (/^\d{4}$/.test(y)) years.add(y);
+    }
+    const sorted = Array.from(years).sort((a, b) => b.localeCompare(a));
+    return [
+      {
+        value: 'Semua',
+        label: 'Semua Tahun',
+        accentBg: '#eef3f8',
+        accentColor: '#3f5368',
+        icon: <span style={{ fontWeight: 800, fontSize: '0.72rem' }}>All</span>,
+      },
+      ...sorted.map((y) => ({
+        value: y,
+        label: `Tahun ${y}`,
+        accentBg: '#ddf1ff',
+        accentColor: '#0d63ad',
+        icon: <span style={{ fontWeight: 800, fontSize: '0.7rem' }}>{y.slice(2)}</span>,
+      })),
+    ];
+  }, [items]);
+
+  const exportQueryString = useMemo(() => {
+    const p = new URLSearchParams();
+    if (statusFilter !== 'Semua') p.set('status', statusFilter);
+    if (yearFilter !== 'Semua') p.set('year', yearFilter);
+    if (search.trim()) p.set('q', search.trim());
+    const qs = p.toString();
+    return qs ? `?${qs}` : '';
+  }, [statusFilter, yearFilter, search]);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const list = await fetchAdminSpmb({ status: statusFilter, q: search.trim() });
+      const list = await fetchAdminSpmb({
+        status: statusFilter,
+        year: yearFilter,
+        q: search.trim(),
+      });
       setItems(list);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memuat data SPMB.');
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, search]);
+  }, [statusFilter, yearFilter, search]);
 
   useEffect(() => {
     if (initialStatusFilter) {
@@ -122,6 +222,8 @@ export function AdminSpmbTab({
 
   function openDetail(item: SpmbRequestItem) {
     setSelected(item);
+    setEditingBio(false);
+    setBioDraft(draftFromItem(item));
     setEditStatus(item.status);
     setEditNote(item.catatan_admin);
   }
@@ -131,16 +233,27 @@ export function AdminSpmbTab({
     if (!selected) return;
     setSaving(true);
     try {
-      const res = await updateAdminSpmb(selected.id, {
-        status: editStatus,
-        catatan_admin: editNote.trim(),
-      });
+      const payload =
+        editingBio && bioDraft
+          ? {
+              status: editStatus,
+              catatan_admin: editNote.trim(),
+              ...bioDraft,
+              anak_ke: Number(bioDraft.anak_ke) || 1,
+            }
+          : {
+              status: editStatus,
+              catatan_admin: editNote.trim(),
+            };
+      const res = await updateAdminSpmb(selected.id, payload);
       setSelected(res.item);
+      setBioDraft(draftFromItem(res.item));
+      setEditingBio(false);
       setItems((prev) => prev.map((it) => (it.id === res.item.id ? res.item : it)));
       onNotify(res.message, 'ok');
       onDataChanged();
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Gagal memperbarui status.', 'err');
+      onNotify(err instanceof Error ? err.message : 'Gagal memperbarui data.', 'err');
     } finally {
       setSaving(false);
     }
@@ -174,7 +287,7 @@ export function AdminSpmbTab({
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           <a
-            href="/api/admin/spmb/export/xlsx"
+            href={`/api/admin/spmb/export/xlsx${exportQueryString}`}
             className="btn admin-btn-emerald btn-sm"
             download="Data-SPMB-KB-ArRahman.xlsx"
           >
@@ -182,7 +295,7 @@ export function AdminSpmbTab({
             <span>Unduh Excel</span>
           </a>
           <a
-            href="/api/admin/spmb/export/csv"
+            href={`/api/admin/spmb/export/csv${exportQueryString}`}
             className="btn admin-btn-soft btn-sm"
             download="Data-SPMB-KB-ArRahman.csv"
           >
@@ -207,6 +320,18 @@ export function AdminSpmbTab({
             placeholder="Cari kode, nama anak, ortu, atau HP..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+        <div className="admin-year-filter">
+          <span id="spmb-year-label" className="sr-only">
+            Filter tahun pendaftaran
+          </span>
+          <CustomSelect
+            id="spmb-year"
+            labelId="spmb-year-label"
+            value={yearFilter}
+            options={yearOptions}
+            onChange={setYearFilter}
           />
         </div>
         <div className="filter-chips" role="group" aria-label="Filter status SPMB">
@@ -344,41 +469,228 @@ export function AdminSpmbTab({
             </div>
 
             <div className="admin-dialog-body">
-              <section>
-                <h4 style={{ marginBottom: 10 }}>A. Identitas Peserta Didik</h4>
-                <div className="detail-grid">
-                  <div className="detail-item"><span>Nama Lengkap</span><strong>{selected.nama_lengkap}</strong></div>
-                  <div className="detail-item"><span>Nama Panggilan</span><strong>{selected.nama_panggilan}</strong></div>
-                  <div className="detail-item"><span>Tempat, Tgl Lahir</span><strong>{selected.tempat_lahir}, {formatTanggalID(selected.tanggal_lahir)}</strong></div>
-                  <div className="detail-item"><span>Jenis Kelamin</span><strong>{selected.jenis_kelamin}</strong></div>
-                  <div className="detail-item"><span>Agama</span><strong>{selected.agama}</strong></div>
-                  <div className="detail-item"><span>Anak Ke-</span><strong>Anak ke-{selected.anak_ke}</strong></div>
-                  <div className="detail-item"><span>Kewarganegaraan</span><strong>{selected.kewarganegaraan || 'Indonesia'}</strong></div>
-                  <div className="detail-item" style={{ gridColumn: '1 / -1' }}>
-                    <span>Alamat Rumah</span>
-                    <strong>{selected.alamat_lengkap}</strong>
-                  </div>
-                </div>
-              </section>
+              <div className="admin-detail-toolbar">
+                <span className={statusClass(selected.status)}>{selected.status}</span>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${editingBio ? 'admin-btn-soft' : 'admin-btn-sky'}`}
+                  onClick={() => {
+                    if (!editingBio) setBioDraft(draftFromItem(selected));
+                    setEditingBio((prev) => !prev);
+                  }}
+                >
+                  <EditIcon />
+                  <span>{editingBio ? 'Batal Edit Biodata' : 'Edit Biodata'}</span>
+                </button>
+              </div>
 
-              <section>
-                <h4 style={{ marginBottom: 10 }}>B. Identitas Orang Tua / Wali</h4>
-                <div className="detail-grid">
-                  <div className="detail-item"><span>Nama Lengkap</span><strong>{selected.nama_ortu || selected.nama_ibu || selected.nama_ayah || '-'}</strong></div>
-                  <div className="detail-item">
-                    <span>Tempat, Tgl Lahir</span>
-                    <strong>
-                      {selected.tempat_lahir_ortu || selected.tanggal_lahir_ortu
-                        ? `${selected.tempat_lahir_ortu || '-'}, ${formatTanggalID(selected.tanggal_lahir_ortu)}`
-                        : '-'}
-                    </strong>
-                  </div>
-                  <div className="detail-item"><span>Agama</span><strong>{selected.agama_ortu || '-'}</strong></div>
-                  <div className="detail-item"><span>Nomor Telepon</span><strong>{selected.no_hp_ortu}</strong></div>
-                  <div className="detail-item"><span>Pekerjaan</span><strong>{selected.pekerjaan_ortu || selected.pekerjaan_ibu || selected.pekerjaan_ayah || '-'}</strong></div>
-                  <div className="detail-item"><span>Pendidikan Terakhir</span><strong>{selected.pendidikan_ortu || '-'}</strong></div>
+              {editingBio && bioDraft ? (
+                <div className="admin-bio-edit-box">
+                  <section>
+                    <h4 style={{ marginBottom: 10 }}>A. Ubah Identitas Peserta Didik</h4>
+                    <div className="form-grid form-grid--2">
+                      <div className="field">
+                        <label htmlFor="eb-nama">Nama Lengkap</label>
+                        <input
+                          id="eb-nama"
+                          type="text"
+                          className="input"
+                          value={bioDraft.nama_lengkap}
+                          onChange={(e) => setBioDraft({ ...bioDraft, nama_lengkap: e.target.value })}
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="eb-panggil">Nama Panggilan</label>
+                        <input
+                          id="eb-panggil"
+                          type="text"
+                          className="input"
+                          value={bioDraft.nama_panggilan}
+                          onChange={(e) => setBioDraft({ ...bioDraft, nama_panggilan: e.target.value })}
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="eb-tmpl">Tempat Lahir</label>
+                        <input
+                          id="eb-tmpl"
+                          type="text"
+                          className="input"
+                          value={bioDraft.tempat_lahir}
+                          onChange={(e) => setBioDraft({ ...bioDraft, tempat_lahir: e.target.value })}
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="eb-tgll">Tanggal Lahir</label>
+                        <input
+                          id="eb-tgll"
+                          type="date"
+                          className="input"
+                          value={bioDraft.tanggal_lahir}
+                          onChange={(e) => setBioDraft({ ...bioDraft, tanggal_lahir: e.target.value })}
+                        />
+                      </div>
+                      <div className="field">
+                        <span id="eb-jk-lbl" className="field-label-text">Jenis Kelamin</span>
+                        <CustomSelect
+                          id="eb-jk"
+                          labelId="eb-jk-lbl"
+                          value={bioDraft.jenis_kelamin}
+                          options={GENDER_SELECT_OPTIONS}
+                          onChange={(val) => setBioDraft({ ...bioDraft, jenis_kelamin: val })}
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="eb-agama">Agama</label>
+                        <input
+                          id="eb-agama"
+                          type="text"
+                          className="input"
+                          value={bioDraft.agama}
+                          onChange={(e) => setBioDraft({ ...bioDraft, agama: e.target.value })}
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="eb-anakke">Anak Ke-</label>
+                        <input
+                          id="eb-anakke"
+                          type="number"
+                          min={1}
+                          max={20}
+                          className="input"
+                          value={bioDraft.anak_ke}
+                          onChange={(e) => setBioDraft({ ...bioDraft, anak_ke: e.target.value })}
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="eb-wni">Kewarganegaraan</label>
+                        <input
+                          id="eb-wni"
+                          type="text"
+                          className="input"
+                          value={bioDraft.kewarganegaraan}
+                          onChange={(e) => setBioDraft({ ...bioDraft, kewarganegaraan: e.target.value })}
+                        />
+                      </div>
+                      <div className="field field--full">
+                        <label htmlFor="eb-alamat">Alamat Rumah</label>
+                        <textarea
+                          id="eb-alamat"
+                          className="textarea"
+                          value={bioDraft.alamat_lengkap}
+                          onChange={(e) => setBioDraft({ ...bioDraft, alamat_lengkap: e.target.value })}
+                        />
+                      </div>
+                    </div>
+                  </section>
+
+                  <section>
+                    <h4 style={{ marginBottom: 10 }}>B. Ubah Identitas Orang Tua / Wali</h4>
+                    <div className="form-grid form-grid--2">
+                      <div className="field">
+                        <label htmlFor="eb-ortu">Nama Orang Tua / Wali</label>
+                        <input
+                          id="eb-ortu"
+                          type="text"
+                          className="input"
+                          value={bioDraft.nama_ortu}
+                          onChange={(e) => setBioDraft({ ...bioDraft, nama_ortu: e.target.value })}
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="eb-hp">Nomor Telepon / WA</label>
+                        <input
+                          id="eb-hp"
+                          type="tel"
+                          className="input num-tabular"
+                          value={bioDraft.no_hp_ortu}
+                          onChange={(e) => setBioDraft({ ...bioDraft, no_hp_ortu: e.target.value })}
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="eb-tmpo">Tempat Lahir Ortu</label>
+                        <input
+                          id="eb-tmpo"
+                          type="text"
+                          className="input"
+                          value={bioDraft.tempat_lahir_ortu}
+                          onChange={(e) => setBioDraft({ ...bioDraft, tempat_lahir_ortu: e.target.value })}
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="eb-tglo">Tanggal Lahir Ortu</label>
+                        <input
+                          id="eb-tglo"
+                          type="date"
+                          className="input"
+                          value={bioDraft.tanggal_lahir_ortu}
+                          onChange={(e) => setBioDraft({ ...bioDraft, tanggal_lahir_ortu: e.target.value })}
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="eb-pekerjaan">Pekerjaan</label>
+                        <input
+                          id="eb-pekerjaan"
+                          type="text"
+                          className="input"
+                          value={bioDraft.pekerjaan_ortu}
+                          onChange={(e) => setBioDraft({ ...bioDraft, pekerjaan_ortu: e.target.value })}
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="eb-pendidikan">Pendidikan Terakhir</label>
+                        <input
+                          id="eb-pendidikan"
+                          type="text"
+                          className="input"
+                          value={bioDraft.pendidikan_ortu}
+                          onChange={(e) => setBioDraft({ ...bioDraft, pendidikan_ortu: e.target.value })}
+                        />
+                      </div>
+                    </div>
+                  </section>
+                  <p className="field-hint">
+                    Klik <strong>Simpan Perubahan</strong> di bagian bawah untuk menyimpan perbaikan biodata ini.
+                  </p>
                 </div>
-              </section>
+              ) : (
+                <>
+                  <section>
+                    <h4 style={{ marginBottom: 10 }}>A. Identitas Peserta Didik</h4>
+                    <div className="detail-grid">
+                      <div className="detail-item"><span>Nama Lengkap</span><strong>{selected.nama_lengkap}</strong></div>
+                      <div className="detail-item"><span>Nama Panggilan</span><strong>{selected.nama_panggilan}</strong></div>
+                      <div className="detail-item"><span>Tempat, Tgl Lahir</span><strong>{selected.tempat_lahir}, {formatTanggalID(selected.tanggal_lahir)}</strong></div>
+                      <div className="detail-item"><span>Jenis Kelamin</span><strong>{selected.jenis_kelamin}</strong></div>
+                      <div className="detail-item"><span>Agama</span><strong>{selected.agama}</strong></div>
+                      <div className="detail-item"><span>Anak Ke-</span><strong>Anak ke-{selected.anak_ke}</strong></div>
+                      <div className="detail-item"><span>Kewarganegaraan</span><strong>{selected.kewarganegaraan || 'Indonesia'}</strong></div>
+                      <div className="detail-item" style={{ gridColumn: '1 / -1' }}>
+                        <span>Alamat Rumah</span>
+                        <strong>{selected.alamat_lengkap}</strong>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section>
+                    <h4 style={{ marginBottom: 10 }}>B. Identitas Orang Tua / Wali</h4>
+                    <div className="detail-grid">
+                      <div className="detail-item"><span>Nama Lengkap</span><strong>{selected.nama_ortu || selected.nama_ibu || selected.nama_ayah || '-'}</strong></div>
+                      <div className="detail-item">
+                        <span>Tempat, Tgl Lahir</span>
+                        <strong>
+                          {selected.tempat_lahir_ortu || selected.tanggal_lahir_ortu
+                            ? `${selected.tempat_lahir_ortu || '-'}, ${formatTanggalID(selected.tanggal_lahir_ortu)}`
+                            : '-'}
+                        </strong>
+                      </div>
+                      <div className="detail-item"><span>Agama</span><strong>{selected.agama_ortu || '-'}</strong></div>
+                      <div className="detail-item"><span>Nomor Telepon</span><strong>{selected.no_hp_ortu}</strong></div>
+                      <div className="detail-item"><span>Pekerjaan</span><strong>{selected.pekerjaan_ortu || selected.pekerjaan_ibu || selected.pekerjaan_ayah || '-'}</strong></div>
+                      <div className="detail-item"><span>Pendidikan Terakhir</span><strong>{selected.pendidikan_ortu || '-'}</strong></div>
+                    </div>
+                  </section>
+                </>
+              )}
 
               <section>
                 <h4 style={{ marginBottom: 10 }}>Berkas Unggahan (Privat Admin)</h4>

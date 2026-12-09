@@ -8,6 +8,7 @@ import {
   db,
   initDatabase,
   cleanExpiredSessions,
+  commitDbMutation,
   syncDbFromRemote,
   syncDbToRemote,
   ROOT_DIR,
@@ -104,9 +105,14 @@ const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 
 function rateLimit(keyPrefix: string, maxRequests: number, windowMs: number) {
   return (req: Request, res: Response, next: NextFunction) => {
+    const now = Date.now();
+    if (rateBuckets.size > 500) {
+      for (const [k, v] of rateBuckets) {
+        if (v.resetAt <= now) rateBuckets.delete(k);
+      }
+    }
     const ip = req.ip || req.socket.remoteAddress || 'unknown';
     const key = `${keyPrefix}:${ip}`;
-    const now = Date.now();
     const bucket = rateBuckets.get(key);
     if (!bucket || bucket.resetAt <= now) {
       rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
@@ -126,12 +132,54 @@ function rateLimit(keyPrefix: string, maxRequests: number, windowMs: number) {
 
 app.use(
   helmet({
-    contentSecurityPolicy: false,
-    crossOriginResourcePolicy: { policy: 'same-site' },
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", "'unsafe-eval'"],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+        fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
+        imgSrc: ["'self'", 'data:', 'blob:'],
+        connectSrc: ["'self'"],
+        objectSrc: ["'none'"],
+        frameAncestors: ["'none'"],
+        baseUri: ["'self'"],
+        formAction: ["'self'"],
+        upgradeInsecureRequests: IS_PROD ? [] : null,
+      },
+    },
+    crossOriginResourcePolicy: { policy: 'same-origin' },
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
   })
 );
 app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
+
+// Same-origin CSRF guard for cookie-authenticated mutating endpoints
+app.use('/api', (req, res, next) => {
+  const isMutating = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+  const isCookieProtected = req.path.startsWith('/admin') || req.path === '/auth/logout';
+  if (!isMutating || !isCookieProtected) {
+    next();
+    return;
+  }
+  const expectedHost = (req.get('host') || '').toLowerCase();
+  const origin = req.get('origin');
+  const referer = req.get('referer');
+  const sourceHeader = origin || referer;
+  if (sourceHeader && expectedHost) {
+    try {
+      const parsed = new URL(sourceHeader);
+      if (parsed.host.toLowerCase() !== expectedHost) {
+        res.status(403).json({ error: 'Permintaan lintas origin ditolak demi keamanan.' });
+        return;
+      }
+    } catch {
+      res.status(403).json({ error: 'Header origin tidak valid.' });
+      return;
+    }
+  }
+  next();
+});
 
 function cleanText(value: unknown, maxLen = 500): string {
   if (typeof value !== 'string') return '';
@@ -200,7 +248,12 @@ function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction): vo
     .get(tokenHash, now) as AdminSessionUser | undefined;
 
   if (!row) {
-    res.clearCookie(SESSION_COOKIE, { path: '/' });
+    res.clearCookie(SESSION_COOKIE, {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'strict',
+    secure: IS_PROD || req.secure,
+  });
     res.status(401).json({ error: 'Sesi admin telah berakhir. Silakan masuk kembali.' });
     return;
   }
@@ -288,8 +341,8 @@ app.post('/api/auth/login', rateLimit('login', 20, 15 * 60 * 1000), async (req, 
 
   res.cookie(SESSION_COOKIE, token, {
     httpOnly: true,
-    sameSite: 'lax',
-    secure: IS_PROD && req.protocol === 'https',
+    sameSite: 'strict',
+    secure: IS_PROD || req.secure,
     maxAge: SESSION_TTL_MS,
     path: '/',
   });
@@ -309,7 +362,12 @@ app.post('/api/auth/logout', async (req, res) => {
     db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(rawToken));
     await syncDbToRemote();
   }
-  res.clearCookie(SESSION_COOKIE, { path: '/' });
+  res.clearCookie(SESSION_COOKIE, {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'strict',
+    secure: IS_PROD || req.secure,
+  });
   res.json({ ok: true });
 });
 
@@ -388,6 +446,17 @@ app.patch('/api/admin/account', requireAdmin, async (req: AuthedRequest, res) =>
   db.prepare(
     'UPDATE admins SET username = ?, display_name = ?, password_hash = ?, updated_at = ? WHERE id = ?'
   ).run(nextUsername, nextDisplay, nextHash, now, adminId);
+  if (newPassword) {
+    const currentRawToken = req.cookies?.[SESSION_COOKIE];
+    if (typeof currentRawToken === 'string' && currentRawToken.length >= 32) {
+      db.prepare('DELETE FROM sessions WHERE admin_id = ? AND token_hash != ?').run(
+        adminId,
+        hashToken(currentRawToken)
+      );
+    } else {
+      db.prepare('DELETE FROM sessions WHERE admin_id = ?').run(adminId);
+    }
+  }
   await syncDbToRemote();
 
   res.json({
@@ -593,61 +662,62 @@ app.post(
       ]);
       await syncDbFromRemote();
 
-      const kode_pendaftaran = generateSpmbCode();
       const now = new Date().toISOString();
-
-      db.prepare(
+      const kode_pendaftaran = await commitDbMutation(() => {
+        const nextKode = generateSpmbCode();
+        db.prepare(
+          `
+          INSERT INTO spmb_requests (
+            kode_pendaftaran, nama_lengkap, nama_panggilan, nik_anak, jenis_kelamin,
+            tempat_lahir, tanggal_lahir, umur_tahun, umur_bulan, agama,
+            anak_ke, jumlah_saudara, alamat_lengkap, rt_rw, desa_kelurahan, kecamatan,
+            kewarganegaraan, nama_ortu, tempat_lahir_ortu, tanggal_lahir_ortu,
+            agama_ortu, pekerjaan_ortu, pendidikan_ortu,
+            nama_ayah, pekerjaan_ayah, nama_ibu, pekerjaan_ibu,
+            no_kk, no_hp_ortu, email_ortu, riwayat_kesehatan, catatan_ortu,
+            file_kk, file_ktp_ortu, file_akta, file_foto_anak,
+            status, catatan_admin, created_at, updated_at
+          ) VALUES (
+            ?, ?, ?, '', ?,
+            ?, ?, ?, ?, ?,
+            ?, 0, ?, '', '', '',
+            ?, ?, ?, ?,
+            ?, ?, ?,
+            ?, ?, '', '',
+            '', ?, '', '', '',
+            ?, ?, '', '',
+            'Menunggu', '', ?, ?
+          )
         `
-        INSERT INTO spmb_requests (
-          kode_pendaftaran, nama_lengkap, nama_panggilan, nik_anak, jenis_kelamin,
-          tempat_lahir, tanggal_lahir, umur_tahun, umur_bulan, agama,
-          anak_ke, jumlah_saudara, alamat_lengkap, rt_rw, desa_kelurahan, kecamatan,
-          kewarganegaraan, nama_ortu, tempat_lahir_ortu, tanggal_lahir_ortu,
-          agama_ortu, pekerjaan_ortu, pendidikan_ortu,
-          nama_ayah, pekerjaan_ayah, nama_ibu, pekerjaan_ibu,
-          no_kk, no_hp_ortu, email_ortu, riwayat_kesehatan, catatan_ortu,
-          file_kk, file_ktp_ortu, file_akta, file_foto_anak,
-          status, catatan_admin, created_at, updated_at
-        ) VALUES (
-          ?, ?, ?, '', ?,
-          ?, ?, ?, ?, ?,
-          ?, 0, ?, '', '', '',
-          ?, ?, ?, ?,
-          ?, ?, ?,
-          ?, ?, '', '',
-          '', ?, '', '', '',
-          ?, ?, '', '',
-          'Menunggu', '', ?, ?
-        )
-      `
-      ).run(
-        kode_pendaftaran,
-        nama_lengkap,
-        nama_panggilan,
-        jenis_kelamin,
-        tempat_lahir,
-        tanggal_lahir,
-        umur_tahun,
-        umur_bulan,
-        agama,
-        anak_ke,
-        alamat_lengkap,
-        kewarganegaraan,
-        nama_ortu,
-        tempat_lahir_ortu,
-        tanggal_lahir_ortu,
-        agama_ortu,
-        pekerjaan_ortu,
-        pendidikan_ortu,
-        nama_ortu,
-        pekerjaan_ortu,
-        no_hp_ortu,
-        file_kk,
-        file_ktp_ortu,
-        now,
-        now
-      );
-      await syncDbToRemote();
+        ).run(
+          nextKode,
+          nama_lengkap,
+          nama_panggilan,
+          jenis_kelamin,
+          tempat_lahir,
+          tanggal_lahir,
+          umur_tahun,
+          umur_bulan,
+          agama,
+          anak_ke,
+          alamat_lengkap,
+          kewarganegaraan,
+          nama_ortu,
+          tempat_lahir_ortu,
+          tanggal_lahir_ortu,
+          agama_ortu,
+          pekerjaan_ortu,
+          pendidikan_ortu,
+          nama_ortu,
+          pekerjaan_ortu,
+          no_hp_ortu,
+          file_kk,
+          file_ktp_ortu,
+          now,
+          now
+        );
+        return nextKode;
+      });
 
       const waAutoEnabled = isWaAutoNotifyConfigured();
       notifySpmbToAdminWhatsApp({
@@ -807,10 +877,13 @@ app.get('/api/admin/summary', requireAdmin, (_req, res) => {
   });
 });
 
-// Admin SPMB endpoints
-app.get('/api/admin/spmb', requireAdmin, (req, res) => {
-  const status = cleanText(req.query.status, 30);
-  const q = cleanText(req.query.q, 100);
+function buildSpmbQueryFilters(query: Record<string, unknown>): {
+  where: string;
+  params: string[];
+} {
+  const status = cleanText(query.status, 30);
+  const q = cleanText(query.q, 100);
+  const year = cleanText(query.year, 10);
 
   const clauses: string[] = [];
   const params: string[] = [];
@@ -818,6 +891,10 @@ app.get('/api/admin/spmb', requireAdmin, (req, res) => {
   if (status && status !== 'Semua' && VALID_SPMB_STATUS.has(status)) {
     clauses.push('status = ?');
     params.push(status);
+  }
+  if (year && /^\d{4}$/.test(year)) {
+    clauses.push('substr(created_at, 1, 4) = ?');
+    params.push(year);
   }
   if (q) {
     const like = `%${q}%`;
@@ -827,7 +904,15 @@ app.get('/api/admin/spmb', requireAdmin, (req, res) => {
     params.push(like, like, like, like, like, like, like);
   }
 
-  const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+  return {
+    where: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '',
+    params,
+  };
+}
+
+// Admin SPMB endpoints
+app.get('/api/admin/spmb', requireAdmin, (req, res) => {
+  const { where, params } = buildSpmbQueryFilters(req.query as Record<string, unknown>);
   const items = db
     .prepare(`SELECT * FROM spmb_requests ${where} ORDER BY id DESC`)
     .all(...params);
@@ -835,11 +920,12 @@ app.get('/api/admin/spmb', requireAdmin, (req, res) => {
   res.json({ items });
 });
 
-app.get('/api/admin/spmb/export/xlsx', requireAdmin, async (_req, res) => {
+app.get('/api/admin/spmb/export/xlsx', requireAdmin, async (req, res) => {
   try {
+    const { where, params } = buildSpmbQueryFilters(req.query as Record<string, unknown>);
     const items = db
-      .prepare('SELECT * FROM spmb_requests ORDER BY id DESC')
-      .all() as unknown as SpmbExportRow[];
+      .prepare(`SELECT * FROM spmb_requests ${where} ORDER BY id DESC`)
+      .all(...params) as unknown as SpmbExportRow[];
     const buffer = await buildSpmbExcelBuffer(items);
     res.setHeader(
       'Content-Type',
@@ -853,10 +939,11 @@ app.get('/api/admin/spmb/export/xlsx', requireAdmin, async (_req, res) => {
   }
 });
 
-app.get('/api/admin/spmb/export/csv', requireAdmin, (_req, res) => {
+app.get('/api/admin/spmb/export/csv', requireAdmin, (req, res) => {
+  const { where, params } = buildSpmbQueryFilters(req.query as Record<string, unknown>);
   const items = db
-    .prepare('SELECT * FROM spmb_requests ORDER BY id DESC')
-    .all() as unknown as SpmbExportRow[];
+    .prepare(`SELECT * FROM spmb_requests ${where} ORDER BY id DESC`)
+    .all(...params) as unknown as SpmbExportRow[];
   const csv = buildSpmbCsv(items);
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="Data-SPMB-KB-ArRahman.csv"');
@@ -916,15 +1003,15 @@ app.patch('/api/admin/spmb/:id', requireAdmin, async (req, res) => {
     return;
   }
 
-  const existing = db.prepare('SELECT id, status, catatan_admin FROM spmb_requests WHERE id = ?').get(id) as
-    | { id: number; status: string; catatan_admin: string }
+  const existing = db.prepare('SELECT * FROM spmb_requests WHERE id = ?').get(id) as
+    | Record<string, string | number>
     | undefined;
   if (!existing) {
     res.status(404).json({ error: 'Data pendaftar tidak ditemukan.' });
     return;
   }
 
-  const nextStatus = cleanText(req.body?.status, 30) || existing.status;
+  const nextStatus = cleanText(req.body?.status, 30) || String(existing.status);
   if (!VALID_SPMB_STATUS.has(nextStatus)) {
     res.status(400).json({ error: 'Status pendaftaran tidak valid.' });
     return;
@@ -933,16 +1020,153 @@ app.patch('/api/admin/spmb/:id', requireAdmin, async (req, res) => {
   const catatan_admin =
     req.body?.catatan_admin !== undefined
       ? cleanText(req.body.catatan_admin, 500)
-      : existing.catatan_admin;
+      : String(existing.catatan_admin || '');
+
+  const nama_lengkap =
+    req.body?.nama_lengkap !== undefined
+      ? cleanText(req.body.nama_lengkap, 120)
+      : String(existing.nama_lengkap || '');
+  const nama_panggilan =
+    req.body?.nama_panggilan !== undefined
+      ? cleanText(req.body.nama_panggilan, 60)
+      : String(existing.nama_panggilan || '');
+  const tempat_lahir =
+    req.body?.tempat_lahir !== undefined
+      ? cleanText(req.body.tempat_lahir, 80)
+      : String(existing.tempat_lahir || '');
+  const tanggal_lahir =
+    req.body?.tanggal_lahir !== undefined
+      ? cleanText(req.body.tanggal_lahir, 20)
+      : String(existing.tanggal_lahir || '');
+  const jenis_kelamin =
+    req.body?.jenis_kelamin !== undefined
+      ? cleanText(req.body.jenis_kelamin, 20)
+      : String(existing.jenis_kelamin || '');
+  const agama =
+    req.body?.agama !== undefined ? cleanText(req.body.agama, 30) : String(existing.agama || '');
+  const anak_ke =
+    req.body?.anak_ke !== undefined
+      ? parsePositiveInt(req.body.anak_ke, -1, 1, 20)
+      : Number(existing.anak_ke || 1);
+  const kewarganegaraan =
+    req.body?.kewarganegaraan !== undefined
+      ? cleanText(req.body.kewarganegaraan, 60)
+      : String(existing.kewarganegaraan || 'Indonesia');
+  const alamat_lengkap =
+    req.body?.alamat_lengkap !== undefined
+      ? cleanText(req.body.alamat_lengkap, 350)
+      : String(existing.alamat_lengkap || '');
+
+  const nama_ortu =
+    req.body?.nama_ortu !== undefined
+      ? cleanText(req.body.nama_ortu, 120)
+      : String(existing.nama_ortu || existing.nama_ibu || existing.nama_ayah || '');
+  const tempat_lahir_ortu =
+    req.body?.tempat_lahir_ortu !== undefined
+      ? cleanText(req.body.tempat_lahir_ortu, 80)
+      : String(existing.tempat_lahir_ortu || '');
+  const tanggal_lahir_ortu =
+    req.body?.tanggal_lahir_ortu !== undefined
+      ? cleanText(req.body.tanggal_lahir_ortu, 20)
+      : String(existing.tanggal_lahir_ortu || '');
+  const agama_ortu =
+    req.body?.agama_ortu !== undefined
+      ? cleanText(req.body.agama_ortu, 30)
+      : String(existing.agama_ortu || '');
+  const no_hp_ortu =
+    req.body?.no_hp_ortu !== undefined
+      ? cleanText(req.body.no_hp_ortu, 25).replace(/\s+/g, '')
+      : String(existing.no_hp_ortu || '');
+  const pekerjaan_ortu =
+    req.body?.pekerjaan_ortu !== undefined
+      ? cleanText(req.body.pekerjaan_ortu, 100)
+      : String(existing.pekerjaan_ortu || existing.pekerjaan_ibu || existing.pekerjaan_ayah || '');
+  const pendidikan_ortu =
+    req.body?.pendidikan_ortu !== undefined
+      ? cleanText(req.body.pendidikan_ortu, 60)
+      : String(existing.pendidikan_ortu || '');
+
+  if (nama_lengkap.length < 2) {
+    res.status(400).json({ error: 'Nama lengkap anak minimal 2 huruf.' });
+    return;
+  }
+  if (!nama_panggilan || !tempat_lahir || !/^\d{4}-\d{2}-\d{2}$/.test(tanggal_lahir)) {
+    res.status(400).json({ error: 'Nama panggilan dan tempat/tanggal lahir anak wajib valid.' });
+    return;
+  }
+  if (jenis_kelamin !== 'Laki-laki' && jenis_kelamin !== 'Perempuan') {
+    res.status(400).json({ error: 'Jenis kelamin tidak valid.' });
+    return;
+  }
+  if (!Number.isInteger(anak_ke) || anak_ke < 1 || anak_ke > 20) {
+    res.status(400).json({ error: 'Urutan anak ke- harus 1 sampai 20.' });
+    return;
+  }
+  if (alamat_lengkap.length < 5 || nama_ortu.length < 2) {
+    res.status(400).json({ error: 'Alamat rumah dan nama orang tua/wali wajib diisi lengkap.' });
+    return;
+  }
+  if (!/^[0-9+()-]{9,20}$/.test(no_hp_ortu)) {
+    res.status(400).json({ error: 'Nomor telepon orang tua/wali tidak valid (9-20 karakter).' });
+    return;
+  }
+
+  let umur_tahun = Number(existing.umur_tahun || 0);
+  let umur_bulan = Number(existing.umur_bulan || 0);
+  const birth = new Date(`${tanggal_lahir}T00:00:00`);
+  const today = new Date();
+  if (!Number.isNaN(birth.getTime()) && birth <= today) {
+    umur_tahun = today.getFullYear() - birth.getFullYear();
+    umur_bulan = today.getMonth() - birth.getMonth();
+    if (today.getDate() < birth.getDate()) umur_bulan -= 1;
+    if (umur_bulan < 0) {
+      umur_tahun = Math.max(0, umur_tahun - 1);
+      umur_bulan += 12;
+    }
+  }
+
   const now = new Date().toISOString();
 
   db.prepare(
-    'UPDATE spmb_requests SET status = ?, catatan_admin = ?, updated_at = ? WHERE id = ?'
-  ).run(nextStatus, catatan_admin, now, id);
+    `UPDATE spmb_requests
+     SET status = ?, catatan_admin = ?,
+         nama_lengkap = ?, nama_panggilan = ?, tempat_lahir = ?, tanggal_lahir = ?,
+         umur_tahun = ?, umur_bulan = ?, jenis_kelamin = ?, agama = ?, anak_ke = ?,
+         kewarganegaraan = ?, alamat_lengkap = ?,
+         nama_ortu = ?, nama_ayah = ?, tempat_lahir_ortu = ?, tanggal_lahir_ortu = ?,
+         agama_ortu = ?, no_hp_ortu = ?, pekerjaan_ortu = ?, pekerjaan_ayah = ?,
+         pendidikan_ortu = ?, updated_at = ?
+     WHERE id = ?`
+  ).run(
+    nextStatus,
+    catatan_admin,
+    nama_lengkap,
+    nama_panggilan,
+    tempat_lahir,
+    tanggal_lahir,
+    umur_tahun,
+    umur_bulan,
+    jenis_kelamin,
+    agama,
+    anak_ke,
+    kewarganegaraan,
+    alamat_lengkap,
+    nama_ortu,
+    nama_ortu,
+    tempat_lahir_ortu,
+    tanggal_lahir_ortu,
+    agama_ortu,
+    no_hp_ortu,
+    pekerjaan_ortu,
+    pekerjaan_ortu,
+    pendidikan_ortu,
+    now,
+    id
+  );
   await syncDbToRemote();
 
   const updated = db.prepare('SELECT * FROM spmb_requests WHERE id = ?').get(id);
-  res.json({ item: updated, message: 'Status pendaftaran berhasil diperbarui.' });
+  res.json({ item: updated, message: 'Data dan status pendaftaran berhasil diperbarui.' });
 });
 
 app.delete('/api/admin/spmb/:id', requireAdmin, async (req, res) => {

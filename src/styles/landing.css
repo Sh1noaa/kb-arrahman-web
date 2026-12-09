@@ -3225,6 +3225,27 @@
   margin-top: 3px;
 }
 
+.receipt-guide-box {
+  background: #f4f9fe;
+  border: 1.5px solid #c7e2f8;
+  border-radius: 14px;
+  padding: 13px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.receipt-guide-box strong {
+  font-size: 0.86rem;
+  color: var(--things-navy-deep);
+}
+
+.receipt-guide-box p {
+  font-size: 0.82rem;
+  line-height: 1.55;
+  color: var(--ink-700);
+}
+
 .receipt-code-card {
   background: var(--sky-50);
   border: 2px dashed var(--sky-600);

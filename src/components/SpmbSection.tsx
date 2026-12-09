@@ -72,7 +72,6 @@ const AGAMA_OPTIONS: CustomSelectOption[] = [
   {
     value: 'Islam',
     label: 'Islam',
-    note: 'Pembiasaan doa & adab islami',
     accentBg: '#dcf5e4',
     accentColor: '#18753c',
     icon: (
@@ -93,7 +92,6 @@ const AGAMA_OPTIONS: CustomSelectOption[] = [
   {
     value: 'Kristen',
     label: 'Kristen',
-    note: 'Pendidikan karakter & kasih',
     accentBg: '#e1efff',
     accentColor: '#1863b8',
     icon: (
@@ -105,7 +103,6 @@ const AGAMA_OPTIONS: CustomSelectOption[] = [
   {
     value: 'Katolik',
     label: 'Katolik',
-    note: 'Pendidikan karakter & kasih',
     accentBg: '#ece6ff',
     accentColor: '#5c33b8',
     icon: (
@@ -118,7 +115,6 @@ const AGAMA_OPTIONS: CustomSelectOption[] = [
   {
     value: 'Hindu',
     label: 'Hindu',
-    note: 'Nilai harmoni & budi pekerti',
     accentBg: '#fff1db',
     accentColor: '#c46308',
     icon: (
@@ -136,7 +132,6 @@ const AGAMA_OPTIONS: CustomSelectOption[] = [
   {
     value: 'Buddha',
     label: 'Buddha',
-    note: 'Nilai kedamaian & welas asih',
     accentBg: '#fff3d6',
     accentColor: '#9e6b00',
     icon: (
@@ -154,7 +149,6 @@ const AGAMA_OPTIONS: CustomSelectOption[] = [
   {
     value: 'Konghucu',
     label: 'Konghucu',
-    note: 'Nilai kebajikan & hormat',
     accentBg: '#ffe6e9',
     accentColor: '#ba2537',
     icon: (

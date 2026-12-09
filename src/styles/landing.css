@@ -3592,6 +3592,134 @@
 }
 
 @media (max-width: 767px) {
+  .ar-hero-copy {
+    align-items: center;
+    text-align: center;
+  }
+  .ar-hero-sub {
+    margin-inline: auto;
+  }
+  .ar-hero-cta-row {
+    justify-content: center;
+  }
+  .ar-hero-char-stage {
+    width: min(310px, 84%);
+  }
+  .ar-hero-main-boy {
+    width: min(280px, 82%);
+  }
+  .ar-hero-stage-cloud--back {
+    left: -12px;
+    bottom: 20px;
+    width: 92px;
+  }
+  .ar-hero-stage-cloud--front {
+    right: -10px;
+    bottom: -2px;
+    width: 84px;
+  }
+  .ar-hero-stage-bee {
+    left: 4px;
+    top: 8px;
+    width: 44px;
+  }
+  .ar-overlap-head {
+    justify-content: center;
+  }
+  .ar-slide-copy {
+    align-items: center;
+    text-align: center;
+  }
+  .ar-slide-copy .ar-visi-quote,
+  .ar-slide-copy .ar-mini-goals {
+    text-align: left;
+    width: 100%;
+  }
+  .ar-slide-char {
+    width: min(156px, 50%);
+  }
+  .ar-media-cap {
+    text-align: center;
+  }
+  .ar-service-head {
+    text-align: center;
+  }
+  .ar-service-visi {
+    text-align: center;
+    border-left: none;
+    border-top: 4px solid var(--sky-600);
+    border-radius: 16px;
+  }
+  .ar-goals-label-row {
+    justify-content: center;
+  }
+  .ar-goals-line {
+    display: none;
+  }
+  .ar-how-head {
+    text-align: center;
+  }
+  .ar-how-rail {
+    justify-content: center;
+  }
+  .ar-how-card-meta {
+    justify-content: center;
+  }
+  .ar-how-card-heading {
+    text-align: center;
+  }
+  .ar-gallery-head {
+    align-items: center;
+    text-align: center;
+  }
+  .ar-gallery-count {
+    align-self: center;
+  }
+  .ar-gallery-filters {
+    justify-content: center;
+  }
+  .ar-invite-kids {
+    width: min(300px, 84%);
+  }
+  .ar-spmb-char-card {
+    min-height: 184px;
+    padding-top: 20px;
+  }
+  .ar-spmb-boy-notes {
+    width: min(168px, 56%);
+  }
+  .ar-spmb-cloud-top {
+    width: 76px;
+  }
+  .ar-spmb-cloud-front {
+    width: 108px;
+    right: -16px;
+  }
+  .spmb-form-top {
+    flex-direction: column;
+    text-align: center;
+  }
+  .spmb-soft-card h3,
+  .spmb-soft-card > p {
+    text-align: center;
+  }
+  .ar-footer-content {
+    align-items: center;
+    text-align: center;
+  }
+  .ar-footer-top-row {
+    align-items: center;
+  }
+  .ar-footer-quick {
+    margin-inline: auto;
+  }
+  .ar-footer-nav {
+    justify-content: center;
+  }
+  .ar-footer-bar-inner {
+    justify-content: center;
+    text-align: center;
+  }
   .input,
   .select,
   .textarea,
@@ -3784,20 +3912,26 @@
   .ar-hero-cta-row .btn {
     width: 100%;
   }
+  .ar-hero-char-stage {
+    width: min(264px, 78%);
+  }
+  .ar-hero-main-boy {
+    width: min(240px, 76%);
+  }
   .ar-hero-stage-cloud--back {
-    left: -14px;
-    bottom: 24px;
-    width: 106px;
+    left: -10px;
+    bottom: 18px;
+    width: 82px;
   }
   .ar-hero-stage-cloud--front {
-    right: -12px;
-    bottom: -4px;
-    width: 96px;
+    right: -8px;
+    bottom: -2px;
+    width: 76px;
   }
   .ar-hero-stage-bee {
     left: 2px;
-    top: 10px;
-    width: 50px;
+    top: 6px;
+    width: 40px;
   }
   .ar-overlap-composite {
     margin-top: -46px;
@@ -3820,23 +3954,30 @@
     min-height: 44px;
   }
   .ar-service-card {
-    padding: 20px 84px 20px 16px;
-    min-height: 152px;
+    padding: 18px 76px 18px 16px;
+    min-height: 142px;
   }
   .ar-service-art {
-    width: 66px;
+    width: 58px;
     right: 8px;
-    top: -18px;
+    top: -16px;
   }
   .ar-service-art--islami {
-    width: 74px;
-    top: -14px;
+    width: 66px;
+    top: -12px;
     right: 4px;
   }
   .ar-service-art--kreatif {
-    width: 62px;
-    top: -20px;
+    width: 56px;
+    top: -18px;
     right: 8px;
+  }
+  .ar-goal-sticker {
+    width: 42px;
+    height: 42px;
+  }
+  .ar-invite-kids {
+    width: min(264px, 82%);
   }
   .ar-how-card-body {
     padding: 20px 16px 18px;

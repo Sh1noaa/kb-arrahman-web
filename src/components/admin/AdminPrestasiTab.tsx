@@ -1,12 +1,29 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   createAdminAchievement,
   deleteAdminAchievement,
   fetchAdminAchievements,
   updateAdminAchievement,
 } from '../../api';
-import { ACH_CATEGORIES, ACH_LEVELS } from '../../data/schoolData';
+import { compressImageIfNeeded } from '../../utils/compressImage';
+import { CustomSelect } from '../CustomSelect';
+import {
+  ACH_CATEGORY_OPTIONS,
+  ACH_LEVEL_OPTIONS,
+  CheckMiniIcon,
+  EditIcon,
+  PlusIcon,
+  RefreshIcon,
+  SaveIcon,
+  TrashIcon,
+  UploadImageIcon,
+} from './AdminOptions';
 import type { AchievementCategory, AchievementItem, AchievementLevel } from '../../types';
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 interface AdminPrestasiTabProps {
   onNotify: (msg: string, type?: 'ok' | 'err') => void;
@@ -37,6 +54,7 @@ export function AdminPrestasiTab({ onNotify, onDataChanged }: AdminPrestasiTabPr
 
   const [confirmDelete, setConfirmDelete] = useState<AchievementItem | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const loadItems = useCallback(async () => {
     setLoading(true);
@@ -109,7 +127,7 @@ export function AdminPrestasiTab({ onNotify, onDataChanged }: AdminPrestasiTabPr
     setModalOpen(true);
   }
 
-  function handlePickFile(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handlePickFile(e: React.ChangeEvent<HTMLInputElement>) {
     const picked = e.target.files?.[0] || null;
     if (preview.startsWith('blob:')) URL.revokeObjectURL(preview);
     if (!picked) {
@@ -122,15 +140,16 @@ export function AdminPrestasiTab({ onNotify, onDataChanged }: AdminPrestasiTabPr
       e.target.value = '';
       return;
     }
-    if (picked.size > 5 * 1024 * 1024) {
-      setFormErr('Ukuran foto maksimal 5 MB.');
+    const processed = await compressImageIfNeeded(picked);
+    if (processed.size > 4.2 * 1024 * 1024) {
+      setFormErr('Ukuran foto maksimal 4 MB agar cepat diunggah.');
       e.target.value = '';
       return;
     }
     setFormErr('');
     setRemoveImage(false);
-    setFile(picked);
-    setPreview(URL.createObjectURL(picked));
+    setFile(processed);
+    setPreview(URL.createObjectURL(processed));
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -196,8 +215,9 @@ export function AdminPrestasiTab({ onNotify, onDataChanged }: AdminPrestasiTabPr
             sudah disiapkan.
           </p>
         </div>
-        <button type="button" className="btn btn-primary btn-sm" onClick={openCreate}>
-          + Tambah Prestasi
+        <button type="button" className="btn admin-btn-sun btn-sm" onClick={openCreate}>
+          <PlusIcon />
+          <span>Tambah Prestasi</span>
         </button>
       </div>
 
@@ -210,16 +230,18 @@ export function AdminPrestasiTab({ onNotify, onDataChanged }: AdminPrestasiTabPr
         <div className="state-box state-box--error" role="alert">
           <h3>Gagal memuat data prestasi</h3>
           <p>{error}</p>
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => void loadItems()}>
-            Coba Lagi
+          <button type="button" className="btn admin-btn-navy btn-sm" onClick={() => void loadItems()}>
+            <RefreshIcon />
+            <span>Coba Lagi</span>
           </button>
         </div>
       ) : items.length === 0 ? (
         <div className="state-box" role="status">
           <h3>Belum ada data prestasi</h3>
           <p>Klik Tambah Prestasi untuk mulai mencatat penghargaan KB Ar-Rahman.</p>
-          <button type="button" className="btn btn-primary btn-sm" onClick={openCreate}>
-            + Tambah Prestasi
+          <button type="button" className="btn admin-btn-sun btn-sm" onClick={openCreate}>
+            <PlusIcon />
+            <span>Tambah Prestasi</span>
           </button>
         </div>
       ) : (
@@ -234,12 +256,12 @@ export function AdminPrestasiTab({ onNotify, onDataChanged }: AdminPrestasiTabPr
                   <img src={item.image_url} alt={item.title} width={480} height={300} />
                 ) : (
                   <img
-                    src="/images/stickers/clay-stars.png"
+                    src="/images/elements/sticker-star.png"
                     alt=""
                     aria-hidden="true"
                     width={84}
-                    height={96}
-                    style={{ width: 76, height: 'auto', objectFit: 'contain' }}
+                    height={84}
+                    style={{ width: 78, height: 'auto', objectFit: 'contain' }}
                   />
                 )}
               </div>
@@ -266,17 +288,19 @@ export function AdminPrestasiTab({ onNotify, onDataChanged }: AdminPrestasiTabPr
                 <div className="admin-media-foot">
                   <button
                     type="button"
-                    className="btn btn-outline btn-sm"
+                    className="btn admin-btn-sky btn-sm"
                     onClick={() => openEdit(item)}
                   >
-                    Ubah / Lengkapi
+                    <EditIcon />
+                    <span>Ubah / Lengkapi</span>
                   </button>
                   <button
                     type="button"
-                    className="btn btn-danger btn-sm"
+                    className="btn admin-btn-danger btn-sm"
                     onClick={() => setConfirmDelete(item)}
                   >
-                    Hapus
+                    <TrashIcon />
+                    <span>Hapus</span>
                   </button>
                 </div>
               </div>
@@ -310,12 +334,6 @@ export function AdminPrestasiTab({ onNotify, onDataChanged }: AdminPrestasiTabPr
               </button>
             </div>
             <form className="admin-dialog-body" onSubmit={handleSubmit} noValidate>
-              {formErr && (
-                <div className="alert-banner alert-error" role="alert" style={{ marginBottom: 0 }}>
-                  {formErr}
-                </div>
-              )}
-
               <div className="field">
                 <label htmlFor="ach-title">Judul Prestasi<span className="req-star">*</span></label>
                 <input
@@ -331,30 +349,24 @@ export function AdminPrestasiTab({ onNotify, onDataChanged }: AdminPrestasiTabPr
 
               <div className="form-grid form-grid--2">
                 <div className="field">
-                  <label htmlFor="ach-cat">Kategori</label>
-                  <select
+                  <span id="ach-cat-label" className="field-label-text">Kategori</span>
+                  <CustomSelect
                     id="ach-cat"
-                    className="select"
+                    labelId="ach-cat-label"
                     value={category}
-                    onChange={(e) => setCategory(e.target.value as AchievementCategory)}
-                  >
-                    {ACH_CATEGORIES.map((c) => (
-                      <option key={c} value={c}>{c}</option>
-                    ))}
-                  </select>
+                    options={ACH_CATEGORY_OPTIONS}
+                    onChange={(val) => setCategory(val as AchievementCategory)}
+                  />
                 </div>
                 <div className="field">
-                  <label htmlFor="ach-level">Tingkat</label>
-                  <select
+                  <span id="ach-level-label" className="field-label-text">Tingkat</span>
+                  <CustomSelect
                     id="ach-level"
-                    className="select"
+                    labelId="ach-level-label"
                     value={level}
-                    onChange={(e) => setLevel(e.target.value as AchievementLevel)}
-                  >
-                    {ACH_LEVELS.map((lv) => (
-                      <option key={lv} value={lv}>{lv}</option>
-                    ))}
-                  </select>
+                    options={ACH_LEVEL_OPTIONS}
+                    onChange={(val) => setLevel(val as AchievementLevel)}
+                  />
                 </div>
                 <div className="field">
                   <label htmlFor="ach-year">Tahun (opsional)</label>
@@ -403,70 +415,116 @@ export function AdminPrestasiTab({ onNotify, onDataChanged }: AdminPrestasiTabPr
               </div>
 
               <div className="field">
-                <label htmlFor="ach-file">Foto Piala / Dokumentasi (opsional)</label>
-                <div className={`file-drop ${file ? 'has-file' : ''}`}>
+                <span className="field-label-text">Foto Piala / Dokumentasi (opsional)</span>
+                <div className={`file-drop admin-upload-drop ${file || preview ? 'has-file' : ''}`}>
                   <input
+                    ref={fileInputRef}
                     id="ach-file"
                     type="file"
-                    accept=".jpg,.jpeg,.png,.webp"
-                    onChange={handlePickFile}
+                    className="sr-only"
+                    accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                    onChange={(e) => void handlePickFile(e)}
                   />
+                  <div className="file-drop-card file-drop-card--static">
+                    <span className="file-drop-top">
+                      <span className="file-drop-icon" aria-hidden="true">
+                        {file ? <CheckMiniIcon /> : <UploadImageIcon />}
+                      </span>
+                      <span className="file-drop-info">
+                        <strong className="file-drop-name">
+                          {file
+                            ? file.name
+                            : preview
+                              ? 'Foto prestasi terpasang'
+                              : 'Unggah Foto Piala / Lomba'}
+                        </strong>
+                        <span className="field-hint">
+                          {file
+                            ? `${formatBytes(file.size)} · Siap disimpan`
+                            : 'Opsional. Format JPG, PNG, atau WEBP.'}
+                        </span>
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      className="file-drop-btn"
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      <UploadImageIcon />
+                      <span>{file || preview ? 'Ganti Foto' : 'Pilih Foto dari Perangkat'}</span>
+                    </button>
+                  </div>
                   {preview && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                    <div className="file-drop-foot admin-upload-preview">
                       <img
                         src={preview}
                         alt="Pratinjau foto prestasi"
                         width={180}
                         height={115}
-                        style={{ width: 180, height: 115, objectFit: 'cover', borderRadius: 8 }}
+                        className="admin-upload-preview-img"
                       />
                       <button
                         type="button"
-                        className="btn btn-outline btn-sm"
+                        className="file-clear-btn"
                         onClick={() => {
+                          if (preview.startsWith('blob:')) URL.revokeObjectURL(preview);
                           setFile(null);
                           setPreview('');
                           setRemoveImage(true);
+                          if (fileInputRef.current) fileInputRef.current.value = '';
                         }}
                       >
-                        Hapus Foto
+                        Hapus foto
                       </button>
                     </div>
                   )}
                 </div>
               </div>
 
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18 }}>
-                <label className="consent-row" htmlFor="ach-ph" style={{ marginBottom: 0 }}>
+              <div className="admin-check-grid">
+                <label className="consent-row admin-check-card" htmlFor="ach-ph">
                   <input
                     id="ach-ph"
                     type="checkbox"
                     checked={isPlaceholder}
                     onChange={(e) => setIsPlaceholder(e.target.checked)}
                   />
-                  <span>Tandai sebagai slot sementara (hapus centang jika data sudah resmi)</span>
+                  <span className="admin-check-copy">
+                    <strong>Tandai sebagai slot sementara</strong>
+                    <small>Hapus centang jika penghargaan sudah resmi</small>
+                  </span>
                 </label>
-                <label className="consent-row" htmlFor="ach-vis" style={{ marginBottom: 0 }}>
+                <label className="consent-row admin-check-card" htmlFor="ach-vis">
                   <input
                     id="ach-vis"
                     type="checkbox"
                     checked={isVisible}
                     onChange={(e) => setIsVisible(e.target.checked)}
                   />
-                  <span>Tampilkan di landing page</span>
+                  <span className="admin-check-copy">
+                    <strong>Tampilkan di website</strong>
+                    <small>Muncul pada bagian prestasi pengunjung</small>
+                  </span>
                 </label>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              {formErr && (
+                <div className="alert-banner alert-error" role="alert" style={{ marginBottom: 0 }}>
+                  {formErr}
+                </div>
+              )}
+
+              <div className="admin-dialog-actions">
                 <button
                   type="button"
-                  className="btn btn-outline btn-sm"
+                  className="btn admin-btn-soft btn-sm"
                   onClick={() => setModalOpen(false)}
                 >
                   Batal
                 </button>
-                <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
-                  {saving ? 'Menyimpan...' : 'Simpan Prestasi'}
+                <button type="submit" className="btn admin-btn-navy btn-sm" disabled={saving}>
+                  <SaveIcon />
+                  <span>{saving ? 'Menyimpan...' : 'Simpan Prestasi'}</span>
                 </button>
               </div>
             </form>
@@ -498,21 +556,22 @@ export function AdminPrestasiTab({ onNotify, onDataChanged }: AdminPrestasiTabPr
             </div>
             <div className="admin-dialog-body">
               <p>Hapus <strong>{confirmDelete.title}</strong>?</p>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <div className="admin-dialog-actions">
                 <button
                   type="button"
-                  className="btn btn-outline btn-sm"
+                  className="btn admin-btn-soft btn-sm"
                   onClick={() => setConfirmDelete(null)}
                 >
                   Batal
                 </button>
                 <button
                   type="button"
-                  className="btn btn-danger btn-sm"
+                  className="btn admin-btn-danger btn-sm"
                   disabled={deleting}
                   onClick={() => void handleDelete()}
                 >
-                  {deleting ? 'Menghapus...' : 'Ya, Hapus'}
+                  <TrashIcon />
+                  <span>{deleting ? 'Menghapus...' : 'Ya, Hapus'}</span>
                 </button>
               </div>
             </div>

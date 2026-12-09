@@ -1,4 +1,4 @@
-import { db } from './db.js';
+import { db, syncDbToRemote } from './db.js';
 
 export type WaProvider = 'off' | 'fonnte' | 'callmebot' | 'meta' | 'webhook';
 
@@ -361,6 +361,7 @@ export function notifySpmbToAdminWhatsApp(payload: SpmbWaPayload): void {
     nama_ortu: payload.nama_ortu,
     no_hp_ortu: payload.no_hp_ortu,
   }).then((result) => {
+    void syncDbToRemote().catch(() => {});
     if (!result.ok) {
       console.warn(`[WA-SPMB] Gagal kirim notifikasi ${payload.kode_pendaftaran}: ${result.detail}`);
     }

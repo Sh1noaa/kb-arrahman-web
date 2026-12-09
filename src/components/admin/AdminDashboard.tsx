@@ -4,6 +4,7 @@ import { formatDateTimeID, SCHOOL_INFO } from '../../data/schoolData';
 import { BrandWordmark } from '../BrandIcons';
 import { AdminAccountTab } from './AdminAccountTab';
 import { AdminDocsTab } from './AdminDocsTab';
+import { BellIcon, ExternalIcon, EyeIcon, LogoutIcon, RefreshIcon } from './AdminOptions';
 import { AdminPrestasiTab } from './AdminPrestasiTab';
 import { AdminSpmbTab } from './AdminSpmbTab';
 import type { AdminSummary, AdminUser, SpmbStatus } from '../../types';
@@ -103,6 +104,8 @@ export function AdminDashboard({
   const [sumLoading, setSumLoading] = useState(true);
   const [sumError, setSumError] = useState('');
   const [openSpmbId, setOpenSpmbId] = useState<number | null>(null);
+  const [spmbInitialStatus, setSpmbInitialStatus] = useState<string | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
   const [toast, setToast] = useState<{ msg: string; type: 'ok' | 'err' } | null>(null);
 
   const notify = useCallback((msg: string, type: 'ok' | 'err' = 'ok') => {
@@ -115,22 +118,58 @@ export function AdminDashboard({
     return () => clearTimeout(t);
   }, [toast]);
 
-  const loadSummary = useCallback(async () => {
-    setSumLoading(true);
-    setSumError('');
+  const loadSummary = useCallback(async (silent = false) => {
+    if (!silent) {
+      setSumLoading(true);
+      setSumError('');
+    }
     try {
       const data = await fetchAdminSummary();
       setSummary(data);
+      if (silent) setSumError('');
     } catch (err) {
-      setSumError(err instanceof Error ? err.message : 'Gagal memuat ringkasan.');
+      if (!silent) {
+        setSumError(err instanceof Error ? err.message : 'Gagal memuat ringkasan.');
+      }
     } finally {
-      setSumLoading(false);
+      if (!silent) setSumLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadSummary();
+    void loadSummary(false);
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadSummary(true);
+      }
+    }, 30000);
+    const onFocus = () => {
+      void loadSummary(true);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void loadSummary(true);
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [loadSummary]);
+
+  function handleManualRefresh() {
+    void loadSummary(false);
+    setRefreshTick((n) => n + 1);
+  }
+
+  function handleOpenPendingSpmb() {
+    setSpmbInitialStatus('Menunggu');
+    setTab('spmb');
+    setSidebarOpen(false);
+  }
 
   useEffect(() => {
     if (!sidebarOpen) return;
@@ -225,7 +264,18 @@ export function AdminDashboard({
               <span>Request SPMB</span>
             </span>
             {summary && (
-              <span className="admin-nav-count num-tabular">{summary.counts.totalSpmb}</span>
+              <span
+                className={`admin-nav-count num-tabular ${summary.counts.menunggu > 0 ? 'has-pending' : ''}`}
+                title={
+                  summary.counts.menunggu > 0
+                    ? `${summary.counts.menunggu} pendaftaran menunggu verifikasi`
+                    : `${summary.counts.totalSpmb} total pendaftaran`
+                }
+              >
+                {summary.counts.menunggu > 0
+                  ? `${summary.counts.menunggu} baru`
+                  : summary.counts.totalSpmb}
+              </span>
             )}
           </button>
           <button
@@ -277,15 +327,17 @@ export function AdminDashboard({
             </div>
           </div>
           <div className="admin-foot-actions">
-            <button type="button" className="btn btn-sun btn-sm" onClick={onBackPublic}>
-              Lihat Website
+            <button type="button" className="btn admin-btn-sun btn-sm" onClick={onBackPublic}>
+              <ExternalIcon />
+              <span>Website</span>
             </button>
             <button
               type="button"
-              className="btn btn-ghost-light btn-sm"
+              className="btn admin-btn-ghost-dark btn-sm"
               onClick={() => void handleLogout()}
             >
-              Keluar
+              <LogoutIcon />
+              <span>Keluar</span>
             </button>
           </div>
         </div>
@@ -313,16 +365,28 @@ export function AdminDashboard({
             </div>
           </div>
           <div className="admin-topbar-actions">
+            {summary && summary.counts.menunggu > 0 && (
+              <button
+                type="button"
+                className="admin-pending-pill num-tabular"
+                onClick={handleOpenPendingSpmb}
+              >
+                <BellIcon />
+                <span>{summary.counts.menunggu} SPMB Baru</span>
+              </button>
+            )}
             <span className="admin-npsn-chip num-tabular">NPSN {SCHOOL_INFO.npsn}</span>
             <button
               type="button"
-              className="btn btn-outline btn-sm"
-              onClick={() => void loadSummary()}
+              className="btn admin-btn-soft btn-sm admin-topbar-refresh"
+              onClick={handleManualRefresh}
             >
-              Segarkan
+              <RefreshIcon />
+              <span>Segarkan</span>
             </button>
             <button type="button" className="btn admin-btn-navy btn-sm" onClick={onBackPublic}>
-              Ke Website
+              <ExternalIcon />
+              <span>Ke Website</span>
             </button>
           </div>
         </header>
@@ -344,17 +408,18 @@ export function AdminDashboard({
                 <div className="admin-welcome-btns">
                   <button
                     type="button"
-                    className="btn btn-sun btn-sm"
+                    className="btn admin-btn-sun btn-sm"
                     onClick={() => setTab('spmb')}
                   >
-                    Tinjau SPMB
+                    <EyeIcon />
+                    <span>Tinjau SPMB</span>
                   </button>
                   <button
                     type="button"
-                    className="btn btn-outline btn-sm"
+                    className="btn admin-btn-soft btn-sm"
                     onClick={() => setTab('docs')}
                   >
-                    Kelola Galeri
+                    <span>Kelola Galeri</span>
                   </button>
                 </div>
               </div>
@@ -450,7 +515,7 @@ export function AdminDashboard({
                       </div>
                       <button
                         type="button"
-                        className="btn btn-outline btn-sm"
+                        className="btn admin-btn-soft btn-sm"
                         onClick={() => setTab('spmb')}
                       >
                         Lihat Semua SPMB
@@ -504,13 +569,14 @@ export function AdminDashboard({
                                 <td>
                                   <button
                                     type="button"
-                                    className="btn admin-btn-navy btn-sm"
+                                    className="btn admin-btn-sky btn-sm"
                                     onClick={() => {
                                       setOpenSpmbId(r.id);
                                       setTab('spmb');
                                     }}
                                   >
-                                    Tinjau
+                                    <EyeIcon />
+                                    <span>Tinjau</span>
                                   </button>
                                 </td>
                               </tr>
@@ -531,6 +597,9 @@ export function AdminDashboard({
               onDataChanged={handleDataChanged}
               initialOpenId={openSpmbId}
               onClearInitialOpen={() => setOpenSpmbId(null)}
+              initialStatusFilter={spmbInitialStatus}
+              onClearInitialFilter={() => setSpmbInitialStatus(null)}
+              refreshTick={refreshTick}
             />
           )}
 

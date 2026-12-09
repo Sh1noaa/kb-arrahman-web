@@ -1,6 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { deleteAdminSpmb, fetchAdminSpmb, updateAdminSpmb } from '../../api';
 import { formatDateTimeID, formatTanggalID, SPMB_STATUSES } from '../../data/schoolData';
+import { CustomSelect } from '../CustomSelect';
+import {
+  DownloadIcon,
+  ExternalIcon,
+  EyeIcon,
+  RefreshIcon,
+  SaveIcon,
+  SearchIcon,
+  SPMB_STATUS_OPTIONS,
+  TrashIcon,
+} from './AdminOptions';
 import type { SpmbRequestItem, SpmbStatus } from '../../types';
 
 interface AdminSpmbTabProps {
@@ -8,6 +19,9 @@ interface AdminSpmbTabProps {
   onDataChanged: () => void;
   initialOpenId?: number | null;
   onClearInitialOpen?: () => void;
+  initialStatusFilter?: string | null;
+  onClearInitialFilter?: () => void;
+  refreshTick?: number;
 }
 
 function statusClass(status: SpmbStatus): string {
@@ -15,6 +29,14 @@ function statusClass(status: SpmbStatus): string {
   if (status === 'Diterima') return 'status-chip status-diterima';
   if (status === 'Ditolak') return 'status-chip status-ditolak';
   return 'status-chip status-menunggu';
+}
+
+function chipDotClass(status: string): string {
+  if (status === 'Menunggu') return 'chip-dot chip-dot--wait';
+  if (status === 'Diverifikasi') return 'chip-dot chip-dot--verify';
+  if (status === 'Diterima') return 'chip-dot chip-dot--ok';
+  if (status === 'Ditolak') return 'chip-dot chip-dot--no';
+  return 'chip-dot chip-dot--all';
 }
 
 const FILE_FIELDS: Array<{ key: 'file_kk' | 'file_ktp_ortu'; label: string }> = [
@@ -27,6 +49,9 @@ export function AdminSpmbTab({
   onDataChanged,
   initialOpenId,
   onClearInitialOpen,
+  initialStatusFilter,
+  onClearInitialFilter,
+  refreshTick = 0,
 }: AdminSpmbTabProps) {
   const [items, setItems] = useState<SpmbRequestItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -57,11 +82,18 @@ export function AdminSpmbTab({
   }, [statusFilter, search]);
 
   useEffect(() => {
+    if (initialStatusFilter) {
+      setStatusFilter(initialStatusFilter);
+      onClearInitialFilter?.();
+    }
+  }, [initialStatusFilter, onClearInitialFilter]);
+
+  useEffect(() => {
     const timer = setTimeout(() => {
       void loadData();
     }, 180);
     return () => clearTimeout(timer);
-  }, [loadData]);
+  }, [loadData, refreshTick]);
 
   useEffect(() => {
     if (initialOpenId && items.length > 0) {
@@ -142,10 +174,11 @@ export function AdminSpmbTab({
         </div>
         <a
           href="/api/admin/spmb/export/csv"
-          className="btn btn-outline btn-sm"
+          className="btn admin-btn-sky btn-sm"
           download="data-spmb-kb-arrahman.csv"
         >
-          Unduh CSV
+          <DownloadIcon />
+          <span>Unduh CSV</span>
         </a>
       </div>
 
@@ -153,14 +186,19 @@ export function AdminSpmbTab({
         <label htmlFor="spmb-search" className="sr-only">
           Cari pendaftar SPMB
         </label>
-        <input
-          id="spmb-search"
-          type="search"
-          className="input"
-          placeholder="Cari kode, nama anak, ortu, atau HP..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
+        <div className="admin-search-wrap">
+          <span className="admin-search-ico" aria-hidden="true">
+            <SearchIcon />
+          </span>
+          <input
+            id="spmb-search"
+            type="search"
+            className="input"
+            placeholder="Cari kode, nama anak, ortu, atau HP..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
         <div className="filter-chips" role="group" aria-label="Filter status SPMB">
           {['Semua', ...SPMB_STATUSES].map((st) => (
             <button
@@ -170,7 +208,8 @@ export function AdminSpmbTab({
               aria-pressed={statusFilter === st}
               onClick={() => setStatusFilter(st)}
             >
-              {st}
+              <span className={chipDotClass(st)} aria-hidden="true" />
+              <span>{st}</span>
             </button>
           ))}
         </div>
@@ -186,8 +225,9 @@ export function AdminSpmbTab({
         <div className="state-box state-box--error" role="alert">
           <h3>Gagal memuat data SPMB</h3>
           <p>{error}</p>
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => void loadData()}>
-            Coba Lagi
+          <button type="button" className="btn admin-btn-navy btn-sm" onClick={() => void loadData()}>
+            <RefreshIcon />
+            <span>Coba Lagi</span>
           </button>
         </div>
       ) : items.length === 0 ? (
@@ -238,17 +278,19 @@ export function AdminSpmbTab({
                     <div className="table-actions">
                       <button
                         type="button"
-                        className="btn btn-primary btn-sm"
+                        className="btn admin-btn-sky btn-sm"
                         onClick={() => openDetail(item)}
                       >
-                        Detail
+                        <EyeIcon />
+                        <span>Detail</span>
                       </button>
                       <button
                         type="button"
-                        className="btn btn-outline btn-sm"
+                        className="btn admin-btn-danger btn-sm"
                         onClick={() => setConfirmDelete(item)}
                       >
-                        Hapus
+                        <TrashIcon />
+                        <span>Hapus</span>
                       </button>
                     </div>
                   </td>
@@ -347,22 +389,24 @@ export function AdminSpmbTab({
                                 <img src={url} alt={label} width={240} height={180} />
                               )}
                             </div>
-                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                               <a
                                 href={url}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="btn btn-outline btn-sm"
+                                className="btn admin-btn-soft btn-sm"
                                 style={{ flex: 1 }}
                               >
-                                Buka
+                                <ExternalIcon />
+                                <span>Buka</span>
                               </a>
                               <a
                                 href={`${url}?download=1`}
-                                className="btn btn-primary btn-sm"
+                                className="btn admin-btn-sky btn-sm"
                                 style={{ flex: 1 }}
                               >
-                                Unduh
+                                <DownloadIcon />
+                                <span>Unduh</span>
                               </a>
                             </div>
                           </>
@@ -377,34 +421,21 @@ export function AdminSpmbTab({
                 </div>
               </section>
 
-              <form
-                onSubmit={handleSaveStatus}
-                style={{
-                  background: 'var(--sky-50)',
-                  border: '1.5px solid var(--border-soft)',
-                  borderRadius: 16,
-                  padding: 16,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 12,
-                }}
-              >
+              <form onSubmit={handleSaveStatus} className="admin-status-panel">
                 <h4>Perbarui Status Verifikasi</h4>
                 <div className="form-grid form-grid--2">
                   <div className="field">
-                    <label htmlFor="detail-status">Status Pendaftaran</label>
-                    <select
+                    <span id="detail-status-label" className="field-label-text">
+                      Status Pendaftaran
+                    </span>
+                    <CustomSelect
                       id="detail-status"
-                      className="select"
+                      labelId="detail-status-label"
                       value={editStatus}
-                      onChange={(e) => setEditStatus(e.target.value as SpmbStatus)}
-                    >
-                      {SPMB_STATUSES.map((st) => (
-                        <option key={st} value={st}>
-                          {st}
-                        </option>
-                      ))}
-                    </select>
+                      options={SPMB_STATUS_OPTIONS}
+                      direction="up"
+                      onChange={(val) => setEditStatus(val as SpmbStatus)}
+                    />
                   </div>
                   <div className="field">
                     <label htmlFor="detail-note">Catatan untuk Orang Tua (terlihat saat cek kode)</label>
@@ -418,16 +449,18 @@ export function AdminSpmbTab({
                     />
                   </div>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                <div className="admin-dialog-actions admin-dialog-actions--split">
                   <button
                     type="button"
-                    className="btn btn-danger btn-sm"
+                    className="btn admin-btn-danger btn-sm"
                     onClick={() => setConfirmDelete(selected)}
                   >
-                    Hapus Pendaftar
+                    <TrashIcon />
+                    <span>Hapus Pendaftar</span>
                   </button>
-                  <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
-                    {saving ? 'Menyimpan...' : 'Simpan Perubahan'}
+                  <button type="submit" className="btn admin-btn-navy btn-sm" disabled={saving}>
+                    <SaveIcon />
+                    <span>{saving ? 'Menyimpan...' : 'Simpan Perubahan'}</span>
                   </button>
                 </div>
               </form>
@@ -464,21 +497,22 @@ export function AdminSpmbTab({
                 Hapus permanen data SPMB <strong>{confirmDelete.nama_lengkap}</strong> (
                 {confirmDelete.kode_pendaftaran}) beserta seluruh berkas KK/KTP yang diunggah?
               </p>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <div className="admin-dialog-actions">
                 <button
                   type="button"
-                  className="btn btn-outline btn-sm"
+                  className="btn admin-btn-soft btn-sm"
                   onClick={() => setConfirmDelete(null)}
                 >
                   Batal
                 </button>
                 <button
                   type="button"
-                  className="btn btn-danger btn-sm"
+                  className="btn admin-btn-danger btn-sm"
                   disabled={deleting}
                   onClick={() => void handleDelete()}
                 >
-                  {deleting ? 'Menghapus...' : 'Ya, Hapus'}
+                  <TrashIcon />
+                  <span>{deleting ? 'Menghapus...' : 'Ya, Hapus'}</span>
                 </button>
               </div>
             </div>

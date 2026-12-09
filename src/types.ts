@@ -119,6 +119,7 @@ export interface SpmbReceipt {
 
 export interface SpmbStatusCheck {
   kode_pendaftaran: string;
+  nama_lengkap: string;
   nama_samaran: string;
   status: SpmbStatus;
   catatan_admin: string;

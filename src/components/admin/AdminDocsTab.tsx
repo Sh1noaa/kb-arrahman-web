@@ -1,12 +1,31 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   createAdminDocumentation,
   deleteAdminDocumentation,
   fetchAdminDocumentation,
   updateAdminDocumentation,
 } from '../../api';
-import { DOC_CATEGORIES, formatTanggalID } from '../../data/schoolData';
+import { formatTanggalID } from '../../data/schoolData';
+import { compressImageIfNeeded } from '../../utils/compressImage';
+import { CustomSelect } from '../CustomSelect';
+import {
+  CheckMiniIcon,
+  DOC_CATEGORY_OPTIONS,
+  EditIcon,
+  EyeIcon,
+  EyeOffIcon,
+  PlusIcon,
+  RefreshIcon,
+  SaveIcon,
+  TrashIcon,
+  UploadImageIcon,
+} from './AdminOptions';
 import type { DocCategory, DocumentationItem } from '../../types';
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 interface AdminDocsTabProps {
   onNotify: (msg: string, type?: 'ok' | 'err') => void;
@@ -42,6 +61,7 @@ export function AdminDocsTab({ onNotify, onDataChanged }: AdminDocsTabProps) {
 
   const [confirmDelete, setConfirmDelete] = useState<DocumentationItem | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const loadDocs = useCallback(async () => {
     setLoading(true);
@@ -106,7 +126,7 @@ export function AdminDocsTab({ onNotify, onDataChanged }: AdminDocsTabProps) {
     setModalOpen(true);
   }
 
-  function handlePickFile(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handlePickFile(e: React.ChangeEvent<HTMLInputElement>) {
     const picked = e.target.files?.[0] || null;
     if (preview.startsWith('blob:')) URL.revokeObjectURL(preview);
     if (!picked) {
@@ -119,14 +139,15 @@ export function AdminDocsTab({ onNotify, onDataChanged }: AdminDocsTabProps) {
       e.target.value = '';
       return;
     }
-    if (picked.size > 5 * 1024 * 1024) {
-      setFormErr('Ukuran foto maksimal 5 MB.');
+    const processed = await compressImageIfNeeded(picked);
+    if (processed.size > 4.2 * 1024 * 1024) {
+      setFormErr('Ukuran foto maksimal 4 MB agar cepat diunggah.');
       e.target.value = '';
       return;
     }
     setFormErr('');
-    setFile(picked);
-    setPreview(URL.createObjectURL(picked));
+    setFile(processed);
+    setPreview(URL.createObjectURL(processed));
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -212,8 +233,9 @@ export function AdminDocsTab({ onNotify, onDataChanged }: AdminDocsTabProps) {
             jumlah foto aktif.
           </p>
         </div>
-        <button type="button" className="btn btn-primary btn-sm" onClick={openCreate}>
-          + Tambah Dokumentasi
+        <button type="button" className="btn admin-btn-sun btn-sm" onClick={openCreate}>
+          <PlusIcon />
+          <span>Tambah Dokumentasi</span>
         </button>
       </div>
 
@@ -235,16 +257,18 @@ export function AdminDocsTab({ onNotify, onDataChanged }: AdminDocsTabProps) {
         <div className="state-box state-box--error" role="alert">
           <h3>Gagal memuat dokumentasi</h3>
           <p>{error}</p>
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => void loadDocs()}>
-            Coba Lagi
+          <button type="button" className="btn admin-btn-navy btn-sm" onClick={() => void loadDocs()}>
+            <RefreshIcon />
+            <span>Coba Lagi</span>
           </button>
         </div>
       ) : items.length === 0 ? (
         <div className="state-box" role="status">
           <h3>Belum ada dokumentasi</h3>
           <p>Klik tombol Tambah Dokumentasi untuk mengunggah foto kegiatan pertama.</p>
-          <button type="button" className="btn btn-primary btn-sm" onClick={openCreate}>
-            + Tambah Dokumentasi
+          <button type="button" className="btn admin-btn-sun btn-sm" onClick={openCreate}>
+            <PlusIcon />
+            <span>Tambah Dokumentasi</span>
           </button>
         </div>
       ) : (
@@ -275,24 +299,27 @@ export function AdminDocsTab({ onNotify, onDataChanged }: AdminDocsTabProps) {
                 <div className="admin-media-foot">
                   <button
                     type="button"
-                    className="btn btn-outline btn-sm"
+                    className="btn admin-btn-sky btn-sm"
                     onClick={() => openEdit(doc)}
                   >
-                    Ubah
+                    <EditIcon />
+                    <span>Ubah</span>
                   </button>
                   <button
                     type="button"
-                    className="btn btn-outline btn-sm"
+                    className="btn admin-btn-soft btn-sm"
                     onClick={() => void handleToggleVisible(doc)}
                   >
-                    {doc.is_visible === 0 ? 'Tampilkan' : 'Sembunyikan'}
+                    {doc.is_visible === 0 ? <EyeIcon /> : <EyeOffIcon />}
+                    <span>{doc.is_visible === 0 ? 'Tampilkan' : 'Sembunyikan'}</span>
                   </button>
                   <button
                     type="button"
-                    className="btn btn-danger btn-sm"
+                    className="btn admin-btn-danger btn-sm"
                     onClick={() => setConfirmDelete(doc)}
                   >
-                    Hapus
+                    <TrashIcon />
+                    <span>Hapus</span>
                   </button>
                 </div>
               </div>
@@ -326,12 +353,6 @@ export function AdminDocsTab({ onNotify, onDataChanged }: AdminDocsTabProps) {
               </button>
             </div>
             <form className="admin-dialog-body" onSubmit={handleSubmit} noValidate>
-              {formErr && (
-                <div className="alert-banner alert-error" role="alert" style={{ marginBottom: 0 }}>
-                  {formErr}
-                </div>
-              )}
-
               <div className="field">
                 <label htmlFor="doc-title">Judul Foto<span className="req-star">*</span></label>
                 <input
@@ -347,17 +368,16 @@ export function AdminDocsTab({ onNotify, onDataChanged }: AdminDocsTabProps) {
 
               <div className="form-grid form-grid--2">
                 <div className="field">
-                  <label htmlFor="doc-cat">Kategori<span className="req-star">*</span></label>
-                  <select
+                  <span id="doc-cat-label" className="field-label-text">
+                    Kategori<span className="req-star">*</span>
+                  </span>
+                  <CustomSelect
                     id="doc-cat"
-                    className="select"
+                    labelId="doc-cat-label"
                     value={category}
-                    onChange={(e) => setCategory(e.target.value as DocCategory)}
-                  >
-                    {DOC_CATEGORIES.map((c) => (
-                      <option key={c} value={c}>{c}</option>
-                    ))}
-                  </select>
+                    options={DOC_CATEGORY_OPTIONS}
+                    onChange={(val) => setCategory(val as DocCategory)}
+                  />
                 </div>
                 <div className="field">
                   <label htmlFor="doc-date">Tanggal Kegiatan (opsional)</label>
@@ -383,61 +403,120 @@ export function AdminDocsTab({ onNotify, onDataChanged }: AdminDocsTabProps) {
               </div>
 
               <div className="field">
-                <label htmlFor="doc-file">
+                <span className="field-label-text">
                   {editing ? 'Ganti Foto (opsional)' : 'Unggah Foto'}
                   {!editing && <span className="req-star">*</span>}
-                </label>
-                <div className={`file-drop ${file ? 'has-file' : ''}`}>
+                </span>
+                <div className={`file-drop admin-upload-drop ${file || preview ? 'has-file' : ''}`}>
                   <input
+                    ref={fileInputRef}
                     id="doc-file"
                     type="file"
-                    accept=".jpg,.jpeg,.png,.webp"
-                    onChange={handlePickFile}
+                    className="sr-only"
+                    accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                    onChange={(e) => void handlePickFile(e)}
                   />
+                  <div className="file-drop-card file-drop-card--static">
+                    <span className="file-drop-top">
+                      <span className="file-drop-icon" aria-hidden="true">
+                        {file ? <CheckMiniIcon /> : <UploadImageIcon />}
+                      </span>
+                      <span className="file-drop-info">
+                        <strong className="file-drop-name">
+                          {file
+                            ? file.name
+                            : preview
+                              ? 'Foto saat ini terpasang'
+                              : 'Pilih Foto Dokumentasi'}
+                        </strong>
+                        <span className="field-hint">
+                          {file
+                            ? `${formatBytes(file.size)} · Siap diunggah ke galeri`
+                            : 'Format JPG, PNG, atau WEBP (dikompres otomatis jika besar)'}
+                        </span>
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      className="file-drop-btn"
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      <UploadImageIcon />
+                      <span>{file || preview ? 'Ganti Foto' : 'Pilih Foto dari Perangkat'}</span>
+                    </button>
+                  </div>
                   {preview && (
-                    <img
-                      src={preview}
-                      alt="Pratinjau foto dokumentasi"
-                      width={240}
-                      height={150}
-                      style={{ width: 220, height: 138, objectFit: 'cover', borderRadius: 8 }}
-                    />
+                    <div className="file-drop-foot admin-upload-preview">
+                      <img
+                        src={preview}
+                        alt="Pratinjau foto dokumentasi"
+                        width={220}
+                        height={138}
+                        className="admin-upload-preview-img"
+                      />
+                      {file && (
+                        <button
+                          type="button"
+                          className="file-clear-btn"
+                          onClick={() => {
+                            if (preview.startsWith('blob:')) URL.revokeObjectURL(preview);
+                            setFile(null);
+                            setPreview(editing?.image_url || '');
+                            if (fileInputRef.current) fileInputRef.current.value = '';
+                          }}
+                        >
+                          Batalkan foto baru
+                        </button>
+                      )}
+                    </div>
                   )}
-                  <span className="field-hint">Format JPG, PNG, atau WEBP (maks. 5 MB).</span>
                 </div>
               </div>
 
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18 }}>
-                <label className="consent-row" htmlFor="doc-feat" style={{ marginBottom: 0 }}>
+              <div className="admin-check-grid">
+                <label className="consent-row admin-check-card" htmlFor="doc-feat">
                   <input
                     id="doc-feat"
                     type="checkbox"
                     checked={isFeatured}
                     onChange={(e) => setIsFeatured(e.target.checked)}
                   />
-                  <span>Jadikan sorotan utama (tampil di awal)</span>
+                  <span className="admin-check-copy">
+                    <strong>Jadikan sorotan utama</strong>
+                    <small>Tampil di posisi awal galeri publik</small>
+                  </span>
                 </label>
-                <label className="consent-row" htmlFor="doc-vis" style={{ marginBottom: 0 }}>
+                <label className="consent-row admin-check-card" htmlFor="doc-vis">
                   <input
                     id="doc-vis"
                     type="checkbox"
                     checked={isVisible}
                     onChange={(e) => setIsVisible(e.target.checked)}
                   />
-                  <span>Tampilkan di landing page</span>
+                  <span className="admin-check-copy">
+                    <strong>Tampilkan di website</strong>
+                    <small>Nonaktifkan jika ingin disimpan sebagai arsip</small>
+                  </span>
                 </label>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              {formErr && (
+                <div className="alert-banner alert-error" role="alert" style={{ marginBottom: 0 }}>
+                  {formErr}
+                </div>
+              )}
+
+              <div className="admin-dialog-actions">
                 <button
                   type="button"
-                  className="btn btn-outline btn-sm"
+                  className="btn admin-btn-soft btn-sm"
                   onClick={() => setModalOpen(false)}
                 >
                   Batal
                 </button>
-                <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
-                  {saving ? 'Menyimpan...' : editing ? 'Simpan Perubahan' : 'Unggah & Tampilkan'}
+                <button type="submit" className="btn admin-btn-navy btn-sm" disabled={saving}>
+                  <SaveIcon />
+                  <span>{saving ? 'Menyimpan...' : editing ? 'Simpan Perubahan' : 'Unggah & Tampilkan'}</span>
                 </button>
               </div>
             </form>
@@ -471,21 +550,22 @@ export function AdminDocsTab({ onNotify, onDataChanged }: AdminDocsTabProps) {
               <p>
                 Hapus foto <strong>{confirmDelete.title}</strong> dari galeri?
               </p>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <div className="admin-dialog-actions">
                 <button
                   type="button"
-                  className="btn btn-outline btn-sm"
+                  className="btn admin-btn-soft btn-sm"
                   onClick={() => setConfirmDelete(null)}
                 >
                   Batal
                 </button>
                 <button
                   type="button"
-                  className="btn btn-danger btn-sm"
+                  className="btn admin-btn-danger btn-sm"
                   disabled={deleting}
                   onClick={() => void handleDelete()}
                 >
-                  {deleting ? 'Menghapus...' : 'Ya, Hapus'}
+                  <TrashIcon />
+                  <span>{deleting ? 'Menghapus...' : 'Ya, Hapus'}</span>
                 </button>
               </div>
             </div>

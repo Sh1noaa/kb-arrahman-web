@@ -7,6 +7,8 @@ import {
 } from '../../api';
 import { formatDateTimeID, SCHOOL_INFO } from '../../data/schoolData';
 import { WhatsAppIcon } from '../BrandIcons';
+import { CustomSelect } from '../CustomSelect';
+import { SaveIcon, SendIcon, WA_PROVIDER_OPTIONS } from './AdminOptions';
 import type { AdminUser, WaProvider, WaPublicSettings } from '../../types';
 
 interface AdminAccountTabProps {
@@ -204,26 +206,17 @@ export function AdminAccountTab({ admin, onUpdated, onNotify }: AdminAccountTabP
           <div className="skeleton" style={{ height: 220 }} />
         ) : (
           <form onSubmit={handleWaSave} style={{ display: 'flex', flexDirection: 'column', gap: 14 }} noValidate>
-            {waError && (
-              <div className="alert-banner alert-error" role="alert" style={{ marginBottom: 0 }}>
-                {waError}
-              </div>
-            )}
-
             <div className="field">
-              <label htmlFor="wa-provider">Layanan WhatsApp Gateway</label>
-              <select
+              <span id="wa-provider-label" className="field-label-text">
+                Layanan WhatsApp Gateway
+              </span>
+              <CustomSelect
                 id="wa-provider"
-                className="select"
+                labelId="wa-provider-label"
                 value={provider}
-                onChange={(e) => setProvider(e.target.value as WaProvider)}
-              >
-                <option value="fonnte">{PROVIDER_INFO.fonnte.label}</option>
-                <option value="callmebot">{PROVIDER_INFO.callmebot.label}</option>
-                <option value="meta">{PROVIDER_INFO.meta.label}</option>
-                <option value="webhook">{PROVIDER_INFO.webhook.label}</option>
-                <option value="off">{PROVIDER_INFO.off.label}</option>
-              </select>
+                options={WA_PROVIDER_OPTIONS}
+                onChange={(val) => setProvider(val as WaProvider)}
+              />
             </div>
 
             <div className="admin-wa-guide-box">
@@ -293,17 +286,25 @@ export function AdminAccountTab({ admin, onUpdated, onNotify }: AdminAccountTabP
               </div>
             )}
 
+            {waError && (
+              <div className="alert-banner alert-error" role="alert" style={{ marginBottom: 0 }}>
+                {waError}
+              </div>
+            )}
+
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, paddingTop: 4 }}>
               <button type="submit" className="btn admin-btn-navy btn-sm" disabled={waSaving}>
-                {waSaving ? 'Menyimpan...' : 'Simpan Pengaturan WA'}
+                <SaveIcon />
+                <span>{waSaving ? 'Menyimpan...' : 'Simpan Pengaturan WA'}</span>
               </button>
               <button
                 type="button"
-                className="btn btn-outline btn-sm"
+                className="btn admin-btn-emerald btn-sm"
                 disabled={waTesting || !waSettings?.enabled}
                 onClick={() => void handleWaTest()}
               >
-                {waTesting ? 'Mengirim Tes...' : 'Kirim Pesan Tes ke WA'}
+                <SendIcon />
+                <span>{waTesting ? 'Mengirim Tes...' : 'Kirim Pesan Tes ke WA'}</span>
               </button>
             </div>
 
@@ -331,12 +332,6 @@ export function AdminAccountTab({ admin, onUpdated, onNotify }: AdminAccountTabP
             </p>
           </div>
         </div>
-
-        {error && (
-          <div className="alert-banner alert-error" role="alert">
-            {error}
-          </div>
-        )}
 
         <form onSubmit={handleAccountSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }} noValidate>
           <div className="field">
@@ -396,9 +391,16 @@ export function AdminAccountTab({ admin, onUpdated, onNotify }: AdminAccountTabP
             />
           </div>
 
+          {error && (
+            <div className="alert-banner alert-error" role="alert" style={{ marginBottom: 0 }}>
+              {error}
+            </div>
+          )}
+
           <div style={{ paddingTop: 4 }}>
-            <button type="submit" className="btn admin-btn-navy btn-sm" disabled={saving}>
-              {saving ? 'Menyimpan...' : 'Simpan Pengaturan Akun'}
+            <button type="submit" className="btn admin-btn-sky btn-sm" disabled={saving}>
+              <SaveIcon />
+              <span>{saving ? 'Menyimpan...' : 'Simpan Pengaturan Akun'}</span>
             </button>
           </div>
         </form>

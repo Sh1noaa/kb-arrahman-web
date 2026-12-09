@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { hashPassword } from './auth.js';
+import { downloadDbSnapshot, uploadDbSnapshot, USE_BLOB_STORAGE } from './storage.js';
 
 export const IS_VERCEL = Boolean(process.env.VERCEL);
 export const ROOT_DIR = path.resolve(import.meta.dirname, '..');
@@ -17,12 +18,66 @@ for (const dir of [DATA_DIR, SPMB_UPLOAD_DIR, DOCS_UPLOAD_DIR, PRESTASI_UPLOAD_D
   fs.mkdirSync(dir, { recursive: true });
 }
 
-const dbPath = path.join(DATA_DIR, 'kbarrahman.sqlite');
-export const db = new DatabaseSync(dbPath);
+export const dbPath = path.join(DATA_DIR, 'kbarrahman.sqlite');
+export let db = new DatabaseSync(dbPath);
+let lastBlobEtag: string | undefined;
+let syncQueue: Promise<void> = Promise.resolve();
+
+function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
+  const next = syncQueue.then(fn, fn);
+  syncQueue = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
+}
+
+export function syncDbFromRemote(force = false): Promise<void> {
+  if (!USE_BLOB_STORAGE) return Promise.resolve();
+  return runSerialized(async () => {
+    const snap = await downloadDbSnapshot(dbPath, force ? undefined : lastBlobEtag);
+    if (!snap.exists) {
+      initDatabase();
+      lastBlobEtag = await uploadDbSnapshot(dbPath);
+      return;
+    }
+    if (snap.changed) {
+      try {
+        db.close();
+      } catch {
+        // Ignore already-closed handle
+      }
+      for (const suffix of ['-wal', '-shm']) {
+        const aux = `${dbPath}${suffix}`;
+        if (fs.existsSync(aux)) {
+          try {
+            fs.unlinkSync(aux);
+          } catch {
+            // Ignore cleanup failure
+          }
+        }
+      }
+      fs.renameSync(`${dbPath}.download`, dbPath);
+      db = new DatabaseSync(dbPath);
+      lastBlobEtag = snap.etag;
+      initDatabase();
+    } else if (snap.etag) {
+      lastBlobEtag = snap.etag;
+    }
+  });
+}
+
+export function syncDbToRemote(): Promise<void> {
+  if (!USE_BLOB_STORAGE) return Promise.resolve();
+  return runSerialized(async () => {
+    lastBlobEtag = await uploadDbSnapshot(dbPath);
+  });
+}
 
 export function initDatabase(): void {
+  const journalMode = USE_BLOB_STORAGE ? 'DELETE' : 'WAL';
   db.exec(`
-    PRAGMA journal_mode = WAL;
+    PRAGMA journal_mode = ${journalMode};
     PRAGMA foreign_keys = ON;
 
     CREATE TABLE IF NOT EXISTS meta (

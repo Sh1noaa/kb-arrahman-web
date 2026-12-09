@@ -11,6 +11,11 @@ import type {
 } from './types';
 
 async function parseJson<T>(res: Response): Promise<T> {
+  if (res.status === 413) {
+    throw new Error(
+      'Total ukuran berkas KK dan KTP terlalu besar untuk sekali unggah (maks. gabungan 4 MB). Perkecil ukuran PDF atau foto lalu coba lagi.'
+    );
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const msg =

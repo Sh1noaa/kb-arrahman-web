@@ -3,9 +3,12 @@ import { checkSpmbStatus, submitSpmb } from '../api';
 import { CheckMiniIcon, WhatsAppIcon } from './BrandIcons';
 import { CustomSelect, type CustomSelectOption } from './CustomSelect';
 import { formatDateTimeID, formatTanggalID, SCHOOL_INFO } from '../data/schoolData';
+import { compressImageIfNeeded } from '../utils/compressImage';
+import { downloadReceiptPng } from '../utils/receiptPng';
 import type { SpmbReceipt, SpmbStatus, SpmbStatusCheck } from '../types';
 
 const MAX_MB = 5;
+const MAX_TOTAL_BYTES = 4.2 * 1024 * 1024;
 const ALLOWED_DOC_TYPES = ['application/pdf', 'image/jpeg', 'image/png'];
 
 function formatFileSize(bytes: number): string {
@@ -23,6 +26,11 @@ function isAllowedDoc(file: File): boolean {
     lower.endsWith('.jpeg') ||
     lower.endsWith('.png')
   );
+}
+
+function isPdfFile(file: File | null): boolean {
+  if (!file) return false;
+  return file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
 }
 
 const GENDER_OPTIONS: CustomSelectOption[] = [
@@ -270,6 +278,33 @@ function UploadCloudIcon() {
   );
 }
 
+function ImageMiniIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect x="3" y="5" width="18" height="14" rx="2.5" stroke="currentColor" strokeWidth="2.1" />
+      <circle cx="8.5" cy="10" r="1.5" fill="currentColor" />
+      <path d="M4.5 17l4.2-4.2 3.3 2.8 2.6-2.4 4.9 3.8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function PdfMiniIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M7 3.5h6.5L19 9v11.5a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 6 20.5V5A1.5 1.5 0 0 1 7 3.5Z" stroke="currentColor" strokeWidth="2.1" strokeLinejoin="round" />
+      <path d="M13 3.5V9h5.5M9 14h6M9 17.5h4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function DownloadMiniIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 4v11m0 0-4-4m4 4 4-4M4.5 18.5h15" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 function statusClassName(status: SpmbStatus): string {
   if (status === 'Diverifikasi') return 'status-chip status-diverifikasi';
   if (status === 'Diterima') return 'status-chip status-diterima';
@@ -299,7 +334,6 @@ interface FileState {
 const EMPTY_FILE: FileState = { file: null, previewUrl: '' };
 
 const INITIAL_FORM = {
-  // A. Identitas Peserta Didik
   nama_lengkap: '',
   nama_panggilan: '',
   tempat_lahir: '',
@@ -309,7 +343,6 @@ const INITIAL_FORM = {
   anak_ke: '1',
   alamat_lengkap: '',
   kewarganegaraan: 'Indonesia',
-  // B. Identitas Orang Tua / Wali
   nama_ortu: '',
   tempat_lahir_ortu: '',
   tanggal_lahir_ortu: '',
@@ -324,10 +357,17 @@ export function SpmbSection() {
   const [form, setForm] = useState(INITIAL_FORM);
   const [fileKk, setFileKk] = useState<FileState>(EMPTY_FILE);
   const [fileKtp, setFileKtp] = useState<FileState>(EMPTY_FILE);
-  const kkInputRef = useRef<HTMLInputElement>(null);
-  const ktpInputRef = useRef<HTMLInputElement>(null);
+  const kkImgInputRef = useRef<HTMLInputElement>(null);
+  const kkPdfInputRef = useRef<HTMLInputElement>(null);
+  const ktpImgInputRef = useRef<HTMLInputElement>(null);
+  const ktpPdfInputRef = useRef<HTMLInputElement>(null);
+  const receiptRef = useRef<HTMLDivElement>(null);
+
   const [submitting, setSubmitting] = useState(false);
+  const [downloadingPng, setDownloadingPng] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [errorField, setErrorField] = useState('');
+  const [errorTick, setErrorTick] = useState(0);
   const [receipt, setReceipt] = useState<SpmbReceipt | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -342,6 +382,18 @@ export function SpmbSection() {
       if (fileKtp.previewUrl) URL.revokeObjectURL(fileKtp.previewUrl);
     };
   }, [fileKk.previewUrl, fileKtp.previewUrl]);
+
+  // Auto-scroll smoothly directly to the success notification card after submission
+  useEffect(() => {
+    if (!receipt) return;
+    const raf = window.requestAnimationFrame(() => {
+      const target = receiptRef.current;
+      if (!target) return;
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      target.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [receipt]);
 
   useEffect(() => {
     const onFooterLookup = (e: Event) => {
@@ -362,110 +414,159 @@ export function SpmbSection() {
     return () => window.removeEventListener('kb-lookup-spmb', onFooterLookup);
   }, []);
 
-  function handleField(name: keyof typeof INITIAL_FORM, value: string | boolean) {
-    setForm((prev) => ({ ...prev, [name]: value }));
+  function raiseFormError(msg: string, fieldId = '') {
+    setErrorMsg(msg);
+    setErrorField(fieldId);
+    setErrorTick((n) => n + 1);
   }
 
-  function handleFileChange(
+  function jumpToErrorField() {
+    if (!errorField) return;
+    const el = document.getElementById(errorField);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (el instanceof HTMLElement) {
+      window.setTimeout(() => el.focus({ preventScroll: true }), 260);
+    }
+  }
+
+  function handleField(name: keyof typeof INITIAL_FORM, value: string | boolean) {
+    setForm((prev) => ({ ...prev, [name]: value }));
+    if (errorField === name || (name === 'setuju' && errorField === 'setuju_spmb')) {
+      setErrorField('');
+      setErrorMsg('');
+    }
+  }
+
+  async function handleFileChange(
     e: React.ChangeEvent<HTMLInputElement>,
     setter: React.Dispatch<React.SetStateAction<FileState>>,
-    prev: FileState
+    prev: FileState,
+    fieldKey: 'drop_kk' | 'drop_ktp',
+    siblingRef: React.RefObject<HTMLInputElement | null>
   ) {
-    const file = e.target.files?.[0] || null;
+    const rawFile = e.target.files?.[0] || null;
+    if (siblingRef.current) siblingRef.current.value = '';
     if (prev.previewUrl) URL.revokeObjectURL(prev.previewUrl);
 
-    if (!file) {
+    if (!rawFile) {
       setter(EMPTY_FILE);
       return;
     }
 
-    if (!isAllowedDoc(file)) {
-      setErrorMsg('Berkas harus berformat PDF, JPEG/JPG, atau PNG.');
+    if (!isAllowedDoc(rawFile)) {
+      raiseFormError('Berkas harus berformat PDF, JPEG/JPG, atau PNG.', fieldKey);
       e.target.value = '';
       setter(EMPTY_FILE);
       return;
     }
 
-    if (file.size > MAX_MB * 1024 * 1024) {
-      setErrorMsg(`Ukuran berkas "${file.name}" melebihi ${MAX_MB} MB.`);
+    const processed = await compressImageIfNeeded(rawFile);
+
+    if (processed.size > MAX_MB * 1024 * 1024) {
+      raiseFormError(`Ukuran berkas "${rawFile.name}" melebihi ${MAX_MB} MB.`, fieldKey);
       e.target.value = '';
       setter(EMPTY_FILE);
       return;
     }
 
     setErrorMsg('');
+    setErrorField('');
     const previewUrl =
-      file.type === 'image/jpeg' || file.type === 'image/png' ? URL.createObjectURL(file) : '';
-    setter({ file, previewUrl });
+      processed.type === 'image/jpeg' || processed.type === 'image/png'
+        ? URL.createObjectURL(processed)
+        : '';
+    setter({ file: processed, previewUrl });
   }
 
   function clearFile(
     prev: FileState,
     setter: React.Dispatch<React.SetStateAction<FileState>>,
-    inputRef: React.RefObject<HTMLInputElement | null>
+    imgRef: React.RefObject<HTMLInputElement | null>,
+    pdfRef: React.RefObject<HTMLInputElement | null>
   ) {
     if (prev.previewUrl) URL.revokeObjectURL(prev.previewUrl);
     setter(EMPTY_FILE);
-    if (inputRef.current) inputRef.current.value = '';
+    if (imgRef.current) imgRef.current.value = '';
+    if (pdfRef.current) pdfRef.current.value = '';
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setErrorMsg('');
+    setErrorField('');
 
     const anakKeNum = Number(form.anak_ke);
     const cleanPhone = form.no_hp_ortu.trim().replace(/\s+/g, '');
 
     if (form.nama_lengkap.trim().length < 2) {
-      setErrorMsg('Nama lengkap peserta didik wajib diisi.');
+      raiseFormError('Nama lengkap peserta didik wajib diisi (minimal 2 huruf).', 'nama_lengkap');
       return;
     }
     if (!form.nama_panggilan.trim()) {
-      setErrorMsg('Nama panggilan peserta didik wajib diisi.');
+      raiseFormError('Nama panggilan peserta didik wajib diisi.', 'nama_panggilan');
       return;
     }
-    if (!form.tempat_lahir.trim() || !form.tanggal_lahir) {
-      setErrorMsg('Tempat dan tanggal lahir peserta didik wajib diisi.');
+    if (!form.tempat_lahir.trim()) {
+      raiseFormError('Tempat lahir peserta didik wajib diisi.', 'tempat_lahir');
+      return;
+    }
+    if (!form.tanggal_lahir) {
+      raiseFormError('Tanggal lahir peserta didik wajib dipilih.', 'tanggal_lahir');
       return;
     }
     if (!Number.isInteger(anakKeNum) || anakKeNum < 1 || anakKeNum > 20) {
-      setErrorMsg('Urutan anak ke- wajib diisi dengan angka 1 sampai 20.');
+      raiseFormError('Urutan anak ke- wajib diisi dengan angka 1 sampai 20.', 'anak_ke');
       return;
     }
     if (!form.kewarganegaraan.trim()) {
-      setErrorMsg('Kewarganegaraan peserta didik wajib diisi.');
+      raiseFormError('Kewarganegaraan peserta didik wajib diisi.', 'kewarganegaraan');
       return;
     }
     if (form.alamat_lengkap.trim().length < 5) {
-      setErrorMsg('Alamat rumah wajib diisi dengan lengkap.');
+      raiseFormError('Alamat rumah wajib diisi dengan lengkap.', 'alamat_lengkap');
       return;
     }
     if (form.nama_ortu.trim().length < 2) {
-      setErrorMsg('Nama lengkap orang tua / wali wajib diisi.');
+      raiseFormError('Nama lengkap orang tua / wali wajib diisi.', 'nama_ortu');
       return;
     }
-    if (!form.tempat_lahir_ortu.trim() || !form.tanggal_lahir_ortu) {
-      setErrorMsg('Tempat dan tanggal lahir orang tua / wali wajib diisi.');
+    if (!form.tempat_lahir_ortu.trim()) {
+      raiseFormError('Tempat lahir orang tua / wali wajib diisi.', 'tempat_lahir_ortu');
+      return;
+    }
+    if (!form.tanggal_lahir_ortu) {
+      raiseFormError('Tanggal lahir orang tua / wali wajib dipilih.', 'tanggal_lahir_ortu');
       return;
     }
     if (!/^[0-9+()-]{9,20}$/.test(cleanPhone)) {
-      setErrorMsg('Nomor telepon orang tua / wali wajib diisi (9-15 digit).');
+      raiseFormError('Nomor telepon orang tua / wali wajib diisi (9-15 digit).', 'no_hp_ortu');
       return;
     }
     if (!form.pekerjaan_ortu.trim()) {
-      setErrorMsg('Pekerjaan orang tua / wali wajib diisi.');
+      raiseFormError('Pekerjaan orang tua / wali wajib diisi.', 'pekerjaan_ortu');
       return;
     }
     if (!fileKk.file) {
-      setErrorMsg('Mohon unggah Fotocopy Kartu Keluarga (KK) dalam format PDF, JPEG, atau PNG.');
+      raiseFormError('Mohon unggah Fotocopy Kartu Keluarga (KK) berupa foto atau PDF.', 'drop_kk');
       return;
     }
     if (!fileKtp.file) {
-      setErrorMsg('Mohon unggah Fotocopy KTP Orang Tua / Wali dalam format PDF, JPEG, atau PNG.');
+      raiseFormError('Mohon unggah Fotocopy KTP Orang Tua / Wali berupa foto atau PDF.', 'drop_ktp');
+      return;
+    }
+    if (fileKk.file.size + fileKtp.file.size > MAX_TOTAL_BYTES) {
+      raiseFormError(
+        `Total gabungan berkas KK & KTP adalah ${formatFileSize(fileKk.file.size + fileKtp.file.size)}. Mohon pastikan total gabungan tidak melebihi 4 MB.`,
+        'drop_kk'
+      );
       return;
     }
     if (!form.setuju) {
-      setErrorMsg('Centang pernyataan kebenaran data sebelum mengirim formulir.');
+      raiseFormError(
+        'Centang kotak pernyataan kebenaran data di atas sebelum mengirim formulir.',
+        'setuju_spmb'
+      );
       return;
     }
 
@@ -497,12 +598,24 @@ export function SpmbSection() {
       setReceipt(res.receipt);
       setLookupCode(res.receipt.kode_pendaftaran);
       setForm(INITIAL_FORM);
-      clearFile(fileKk, setFileKk, kkInputRef);
-      clearFile(fileKtp, setFileKtp, ktpInputRef);
+      clearFile(fileKk, setFileKk, kkImgInputRef, kkPdfInputRef);
+      clearFile(fileKtp, setFileKtp, ktpImgInputRef, ktpPdfInputRef);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengirim pendaftaran.');
+      raiseFormError(err instanceof Error ? err.message : 'Gagal mengirim pendaftaran.');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleDownloadPng() {
+    if (!receipt || downloadingPng) return;
+    setDownloadingPng(true);
+    try {
+      await downloadReceiptPng(receipt);
+    } catch {
+      window.print();
+    } finally {
+      setDownloadingPng(false);
     }
   }
 
@@ -627,21 +740,22 @@ export function SpmbSection() {
                 <li>
                   <span className="req-check" aria-hidden="true"><CheckMiniIcon /></span>
                   <span>
-                    <strong>Fotocopy Kartu Keluarga (KK)</strong> dalam format PDF, JPEG/JPG, atau
-                    PNG (wajib, maks. 5 MB).
+                    <strong>Fotocopy Kartu Keluarga (KK)</strong> dalam format foto (JPG/PNG) atau
+                    dokumen <strong>PDF</strong> (wajib).
                   </span>
                 </li>
                 <li>
                   <span className="req-check" aria-hidden="true"><CheckMiniIcon /></span>
                   <span>
-                    <strong>Fotocopy KTP Orang Tua / Wali</strong> dalam format PDF, JPEG/JPG, atau
-                    PNG (wajib, maks. 5 MB).
+                    <strong>Fotocopy KTP Orang Tua / Wali</strong> dalam format foto (JPG/PNG) atau
+                    dokumen <strong>PDF</strong> (wajib).
                   </span>
                 </li>
               </ul>
               <p className="field-hint" style={{ marginTop: 14 }}>
                 Privasi terjaga: dokumen KK dan KTP disimpan secara privat dan hanya dapat dibuka
-                oleh Admin {SCHOOL_INFO.nama} setelah masuk.
+                oleh Admin {SCHOOL_INFO.nama} setelah masuk. Foto besar otomatis diperkecil agar
+                cepat diunggah dari HP.
               </p>
             </div>
 
@@ -717,7 +831,8 @@ export function SpmbSection() {
                     </span>
                   </div>
                   <span>
-                    Nama calon siswa: <strong>{lookupResult.nama_samaran}</strong>
+                    Nama calon siswa:{' '}
+                    <strong>{lookupResult.nama_lengkap || lookupResult.nama_samaran}</strong>
                   </span>
                   <span className="num-tabular">
                     Dikirim: {formatDateTimeID(lookupResult.created_at)}
@@ -750,20 +865,36 @@ export function SpmbSection() {
             </div>
 
             {receipt ? (
-              <div className="receipt-box" role="status" aria-live="polite">
-                <div className="alert-banner alert-success" style={{ marginBottom: 0 }}>
-                  Pendaftaran berhasil dikirim dan telah masuk ke Panel Admin {SCHOOL_INFO.nama}.
+              <div
+                ref={receiptRef}
+                tabIndex={-1}
+                className="receipt-box kp-panel-animate"
+                role="status"
+                aria-live="polite"
+                style={{ scrollMarginTop: 92, outline: 'none' }}
+              >
+                <div className="alert-banner alert-success receipt-success-banner" style={{ marginBottom: 0 }}>
+                  <span className="receipt-success-ico" aria-hidden="true">
+                    <CheckMiniIcon />
+                  </span>
+                  <span>
+                    Pendaftaran berhasil dikirim dan sudah tersimpan di Panel Admin{' '}
+                    {SCHOOL_INFO.nama}!
+                  </span>
                 </div>
 
                 <div className="receipt-code-card">
                   <span>KODE PENDAFTARAN ANDA</span>
                   <strong className="num-tabular">{receipt.kode_pendaftaran}</strong>
+                  <p className="field-hint" style={{ marginTop: 4 }}>
+                    Simpan bukti pendaftaran (1 halaman PNG) untuk cek status dan daftar ulang.
+                  </p>
                   <div
                     style={{
-                      marginTop: 10,
+                      marginTop: 14,
                       display: 'flex',
                       justifyContent: 'center',
-                      gap: 8,
+                      gap: 10,
                       flexWrap: 'wrap',
                     }}
                     className="no-print"
@@ -773,14 +904,16 @@ export function SpmbSection() {
                       className="btn btn-outline btn-sm"
                       onClick={() => handleCopyCode(receipt.kode_pendaftaran)}
                     >
-                      {copied ? 'Kode Tersalin' : 'Salin Kode'}
+                      {copied ? 'Kode Tersalin ✓' : 'Salin Kode'}
                     </button>
                     <button
                       type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => window.print()}
+                      className="btn btn-sky-pill btn-sm"
+                      disabled={downloadingPng}
+                      onClick={() => void handleDownloadPng()}
                     >
-                      Cetak Bukti
+                      <DownloadMiniIcon />
+                      <span>{downloadingPng ? 'Menyiapkan PNG...' : 'Simpan Bukti (PNG)'}</span>
                     </button>
                   </div>
                 </div>
@@ -817,7 +950,7 @@ export function SpmbSection() {
                   className="profil-dl num-tabular"
                   style={{
                     border: '1px solid var(--border-soft)',
-                    borderRadius: 12,
+                    borderRadius: 14,
                     overflow: 'hidden',
                   }}
                 >
@@ -878,6 +1011,7 @@ export function SpmbSection() {
                   <button
                     type="button"
                     className="btn btn-sun"
+                    style={{ width: '100%' }}
                     onClick={() => setReceipt(null)}
                   >
                     Daftarkan Anak Lain
@@ -886,12 +1020,6 @@ export function SpmbSection() {
               </div>
             ) : (
               <form onSubmit={handleSubmit} noValidate>
-                {errorMsg && (
-                  <div className="alert-banner alert-error" role="alert">
-                    {errorMsg}
-                  </div>
-                )}
-
                 <fieldset className="form-section-group">
                   <legend className="form-section-legend">
                     <span className="legend-step" aria-hidden="true">A</span>
@@ -906,7 +1034,8 @@ export function SpmbSection() {
                         id="nama_lengkap"
                         type="text"
                         required
-                        className="input"
+                        aria-invalid={errorField === 'nama_lengkap'}
+                        className={`input ${errorField === 'nama_lengkap' ? 'is-invalid' : ''}`}
                         placeholder="Sesuai Kartu Keluarga / Akta"
                         value={form.nama_lengkap}
                         onChange={(e) => handleField('nama_lengkap', e.target.value)}
@@ -920,7 +1049,8 @@ export function SpmbSection() {
                         id="nama_panggilan"
                         type="text"
                         required
-                        className="input"
+                        aria-invalid={errorField === 'nama_panggilan'}
+                        className={`input ${errorField === 'nama_panggilan' ? 'is-invalid' : ''}`}
                         placeholder="Nama sapaan anak"
                         value={form.nama_panggilan}
                         onChange={(e) => handleField('nama_panggilan', e.target.value)}
@@ -934,7 +1064,8 @@ export function SpmbSection() {
                         id="tempat_lahir"
                         type="text"
                         required
-                        className="input"
+                        aria-invalid={errorField === 'tempat_lahir'}
+                        className={`input ${errorField === 'tempat_lahir' ? 'is-invalid' : ''}`}
                         placeholder="Contoh: Purwakarta"
                         value={form.tempat_lahir}
                         onChange={(e) => handleField('tempat_lahir', e.target.value)}
@@ -948,7 +1079,8 @@ export function SpmbSection() {
                         id="tanggal_lahir"
                         type="date"
                         required
-                        className="input"
+                        aria-invalid={errorField === 'tanggal_lahir'}
+                        className={`input ${errorField === 'tanggal_lahir' ? 'is-invalid' : ''}`}
                         value={form.tanggal_lahir}
                         onChange={(e) => handleField('tanggal_lahir', e.target.value)}
                       />
@@ -987,7 +1119,8 @@ export function SpmbSection() {
                         min={1}
                         max={20}
                         required
-                        className="input"
+                        aria-invalid={errorField === 'anak_ke'}
+                        className={`input ${errorField === 'anak_ke' ? 'is-invalid' : ''}`}
                         placeholder="Contoh: 1"
                         value={form.anak_ke}
                         onChange={(e) => handleField('anak_ke', e.target.value)}
@@ -1001,7 +1134,8 @@ export function SpmbSection() {
                         id="kewarganegaraan"
                         type="text"
                         required
-                        className="input"
+                        aria-invalid={errorField === 'kewarganegaraan'}
+                        className={`input ${errorField === 'kewarganegaraan' ? 'is-invalid' : ''}`}
                         placeholder="Indonesia"
                         value={form.kewarganegaraan}
                         onChange={(e) => handleField('kewarganegaraan', e.target.value)}
@@ -1014,7 +1148,8 @@ export function SpmbSection() {
                       <textarea
                         id="alamat_lengkap"
                         required
-                        className="textarea"
+                        aria-invalid={errorField === 'alamat_lengkap'}
+                        className={`textarea ${errorField === 'alamat_lengkap' ? 'is-invalid' : ''}`}
                         placeholder="Nama perumahan / jalan, blok, nomor rumah, RT/RW, desa/kelurahan"
                         value={form.alamat_lengkap}
                         onChange={(e) => handleField('alamat_lengkap', e.target.value)}
@@ -1037,7 +1172,8 @@ export function SpmbSection() {
                         id="nama_ortu"
                         type="text"
                         required
-                        className="input"
+                        aria-invalid={errorField === 'nama_ortu'}
+                        className={`input ${errorField === 'nama_ortu' ? 'is-invalid' : ''}`}
                         placeholder="Nama lengkap ayah / ibu / wali"
                         value={form.nama_ortu}
                         onChange={(e) => handleField('nama_ortu', e.target.value)}
@@ -1051,7 +1187,8 @@ export function SpmbSection() {
                         id="tempat_lahir_ortu"
                         type="text"
                         required
-                        className="input"
+                        aria-invalid={errorField === 'tempat_lahir_ortu'}
+                        className={`input ${errorField === 'tempat_lahir_ortu' ? 'is-invalid' : ''}`}
                         placeholder="Contoh: Purwakarta"
                         value={form.tempat_lahir_ortu}
                         onChange={(e) => handleField('tempat_lahir_ortu', e.target.value)}
@@ -1065,7 +1202,8 @@ export function SpmbSection() {
                         id="tanggal_lahir_ortu"
                         type="date"
                         required
-                        className="input"
+                        aria-invalid={errorField === 'tanggal_lahir_ortu'}
+                        className={`input ${errorField === 'tanggal_lahir_ortu' ? 'is-invalid' : ''}`}
                         value={form.tanggal_lahir_ortu}
                         onChange={(e) => handleField('tanggal_lahir_ortu', e.target.value)}
                       />
@@ -1090,7 +1228,8 @@ export function SpmbSection() {
                         id="no_hp_ortu"
                         type="tel"
                         required
-                        className="input"
+                        aria-invalid={errorField === 'no_hp_ortu'}
+                        className={`input ${errorField === 'no_hp_ortu' ? 'is-invalid' : ''}`}
                         placeholder="08xxxxxxxxxx"
                         value={form.no_hp_ortu}
                         onChange={(e) => handleField('no_hp_ortu', e.target.value)}
@@ -1104,7 +1243,8 @@ export function SpmbSection() {
                         id="pekerjaan_ortu"
                         type="text"
                         required
-                        className="input"
+                        aria-invalid={errorField === 'pekerjaan_ortu'}
+                        className={`input ${errorField === 'pekerjaan_ortu' ? 'is-invalid' : ''}`}
                         placeholder="Contoh: Ibu Rumah Tangga / Karyawan"
                         value={form.pekerjaan_ortu}
                         onChange={(e) => handleField('pekerjaan_ortu', e.target.value)}
@@ -1135,16 +1275,32 @@ export function SpmbSection() {
                       <span className="field-label-text">
                         Fotocopy KK<span className="req-star">*</span>
                       </span>
-                      <div className={`file-drop ${fileKk.file ? 'has-file' : ''}`}>
+                      <div
+                        id="drop_kk"
+                        tabIndex={-1}
+                        className={`file-drop ${fileKk.file ? 'has-file' : ''} ${errorField === 'drop_kk' ? 'is-invalid' : ''}`}
+                      >
                         <input
-                          ref={kkInputRef}
+                          ref={kkImgInputRef}
                           id="file_kk"
                           type="file"
                           className="sr-only"
-                          accept=".pdf,.jpg,.jpeg,.png"
-                          onChange={(e) => handleFileChange(e, setFileKk, fileKk)}
+                          accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+                          onChange={(e) =>
+                            void handleFileChange(e, setFileKk, fileKk, 'drop_kk', kkPdfInputRef)
+                          }
                         />
-                        <label htmlFor="file_kk" className="file-drop-card">
+                        <input
+                          ref={kkPdfInputRef}
+                          id="file_kk_pdf"
+                          type="file"
+                          className="sr-only"
+                          accept="application/pdf,.pdf"
+                          onChange={(e) =>
+                            void handleFileChange(e, setFileKk, fileKk, 'drop_kk', kkImgInputRef)
+                          }
+                        />
+                        <div className="file-drop-card file-drop-card--static">
                           <span className="file-drop-top">
                             <span className="file-drop-icon" aria-hidden="true">
                               {fileKk.file ? <CheckMiniIcon /> : <UploadCloudIcon />}
@@ -1155,18 +1311,33 @@ export function SpmbSection() {
                               </strong>
                               <span className="field-hint">
                                 {fileKk.file
-                                  ? `${formatFileSize(fileKk.file.size)} · Klik untuk mengganti`
-                                  : 'PDF, JPEG, PNG · maks. 5 MB'}
+                                  ? `${formatFileSize(fileKk.file.size)} · Siap dikirim`
+                                  : 'Pilih Foto (JPG/PNG) atau Dokumen PDF'}
                               </span>
                             </span>
                           </span>
-                          <span className="file-drop-btn">
-                            {fileKk.file ? 'Ganti Berkas' : 'Pilih Berkas'}
-                          </span>
-                        </label>
+                          <div className="file-drop-actions">
+                            <button
+                              type="button"
+                              className="file-drop-btn"
+                              onClick={() => kkImgInputRef.current?.click()}
+                            >
+                              <ImageMiniIcon />
+                              <span>Pilih Foto</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="file-drop-btn file-drop-btn--pdf"
+                              onClick={() => kkPdfInputRef.current?.click()}
+                            >
+                              <PdfMiniIcon />
+                              <span>Dokumen PDF</span>
+                            </button>
+                          </div>
+                        </div>
                         {fileKk.file && (
                           <div className="file-drop-foot">
-                            {fileKk.previewUrl && (
+                            {fileKk.previewUrl ? (
                               <img
                                 src={fileKk.previewUrl}
                                 alt="Pratinjau Fotocopy KK"
@@ -1174,11 +1345,15 @@ export function SpmbSection() {
                                 height={54}
                                 className="file-preview-thumb"
                               />
-                            )}
+                            ) : isPdfFile(fileKk.file) ? (
+                              <span className="file-pdf-pill">PDF</span>
+                            ) : null}
                             <button
                               type="button"
                               className="file-clear-btn"
-                              onClick={() => clearFile(fileKk, setFileKk, kkInputRef)}
+                              onClick={() =>
+                                clearFile(fileKk, setFileKk, kkImgInputRef, kkPdfInputRef)
+                              }
                             >
                               Hapus berkas
                             </button>
@@ -1191,16 +1366,32 @@ export function SpmbSection() {
                       <span className="field-label-text">
                         Fotocopy KTP Orang Tua / Wali<span className="req-star">*</span>
                       </span>
-                      <div className={`file-drop ${fileKtp.file ? 'has-file' : ''}`}>
+                      <div
+                        id="drop_ktp"
+                        tabIndex={-1}
+                        className={`file-drop ${fileKtp.file ? 'has-file' : ''} ${errorField === 'drop_ktp' ? 'is-invalid' : ''}`}
+                      >
                         <input
-                          ref={ktpInputRef}
+                          ref={ktpImgInputRef}
                           id="file_ktp_ortu"
                           type="file"
                           className="sr-only"
-                          accept=".pdf,.jpg,.jpeg,.png"
-                          onChange={(e) => handleFileChange(e, setFileKtp, fileKtp)}
+                          accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+                          onChange={(e) =>
+                            void handleFileChange(e, setFileKtp, fileKtp, 'drop_ktp', ktpPdfInputRef)
+                          }
                         />
-                        <label htmlFor="file_ktp_ortu" className="file-drop-card">
+                        <input
+                          ref={ktpPdfInputRef}
+                          id="file_ktp_pdf"
+                          type="file"
+                          className="sr-only"
+                          accept="application/pdf,.pdf"
+                          onChange={(e) =>
+                            void handleFileChange(e, setFileKtp, fileKtp, 'drop_ktp', ktpImgInputRef)
+                          }
+                        />
+                        <div className="file-drop-card file-drop-card--static">
                           <span className="file-drop-top">
                             <span className="file-drop-icon" aria-hidden="true">
                               {fileKtp.file ? <CheckMiniIcon /> : <UploadCloudIcon />}
@@ -1211,18 +1402,33 @@ export function SpmbSection() {
                               </strong>
                               <span className="field-hint">
                                 {fileKtp.file
-                                  ? `${formatFileSize(fileKtp.file.size)} · Klik untuk mengganti`
-                                  : 'PDF, JPEG, PNG · maks. 5 MB'}
+                                  ? `${formatFileSize(fileKtp.file.size)} · Siap dikirim`
+                                  : 'Pilih Foto (JPG/PNG) atau Dokumen PDF'}
                               </span>
                             </span>
                           </span>
-                          <span className="file-drop-btn">
-                            {fileKtp.file ? 'Ganti Berkas' : 'Pilih Berkas'}
-                          </span>
-                        </label>
+                          <div className="file-drop-actions">
+                            <button
+                              type="button"
+                              className="file-drop-btn"
+                              onClick={() => ktpImgInputRef.current?.click()}
+                            >
+                              <ImageMiniIcon />
+                              <span>Pilih Foto</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="file-drop-btn file-drop-btn--pdf"
+                              onClick={() => ktpPdfInputRef.current?.click()}
+                            >
+                              <PdfMiniIcon />
+                              <span>Dokumen PDF</span>
+                            </button>
+                          </div>
+                        </div>
                         {fileKtp.file && (
                           <div className="file-drop-foot">
-                            {fileKtp.previewUrl && (
+                            {fileKtp.previewUrl ? (
                               <img
                                 src={fileKtp.previewUrl}
                                 alt="Pratinjau Fotocopy KTP"
@@ -1230,11 +1436,15 @@ export function SpmbSection() {
                                 height={54}
                                 className="file-preview-thumb"
                               />
-                            )}
+                            ) : isPdfFile(fileKtp.file) ? (
+                              <span className="file-pdf-pill">PDF</span>
+                            ) : null}
                             <button
                               type="button"
                               className="file-clear-btn"
-                              onClick={() => clearFile(fileKtp, setFileKtp, ktpInputRef)}
+                              onClick={() =>
+                                clearFile(fileKtp, setFileKtp, ktpImgInputRef, ktpPdfInputRef)
+                              }
                             >
                               Hapus berkas
                             </button>
@@ -1245,7 +1455,10 @@ export function SpmbSection() {
                   </div>
                 </fieldset>
 
-                <label className="consent-row" htmlFor="setuju_spmb">
+                <label
+                  className={`consent-row ${errorField === 'setuju_spmb' ? 'is-invalid' : ''}`}
+                  htmlFor="setuju_spmb"
+                >
                   <input
                     id="setuju_spmb"
                     type="checkbox"
@@ -1258,13 +1471,36 @@ export function SpmbSection() {
                   </span>
                 </label>
 
+                {errorMsg && (
+                  <div
+                    key={errorTick}
+                    className="alert-banner alert-error spmb-submit-error kp-panel-animate"
+                    role="alert"
+                    aria-live="assertive"
+                  >
+                    <div className="spmb-submit-error-body">
+                      <strong>Periksa kembali formulir:</strong>
+                      <span>{errorMsg}</span>
+                    </div>
+                    {errorField && (
+                      <button
+                        type="button"
+                        className="spmb-jump-err-btn"
+                        onClick={jumpToErrorField}
+                      >
+                        Lihat Kolom &uarr;
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 <button
                   type="submit"
                   className="btn btn-sun"
                   style={{ width: '100%' }}
                   disabled={submitting}
                 >
-                  {submitting ? 'Mengirim Pendaftaran...' : 'Kirim Pendaftaran SPMB'}
+                  {submitting ? 'Mengunggah & Mengirim...' : 'Kirim Pendaftaran SPMB'}
                 </button>
               </form>
             )}

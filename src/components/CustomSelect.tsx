@@ -15,9 +15,17 @@ interface CustomSelectProps {
   value: string;
   options: CustomSelectOption[];
   onChange: (value: string) => void;
+  direction?: 'down' | 'up';
 }
 
-export function CustomSelect({ id, labelId, value, options, onChange }: CustomSelectProps) {
+export function CustomSelect({
+  id,
+  labelId,
+  value,
+  options,
+  onChange,
+  direction = 'down',
+}: CustomSelectProps) {
   const [open, setOpen] = useState(false);
   const [focusedIdx, setFocusedIdx] = useState(() =>
     Math.max(0, options.findIndex((o) => o.value === value))
@@ -69,7 +77,7 @@ export function CustomSelect({ id, labelId, value, options, onChange }: CustomSe
   }
 
   return (
-    <div ref={rootRef} className={`kp-cselect ${open ? 'is-open' : ''}`}>
+    <div ref={rootRef} className={`kp-cselect ${open ? 'is-open' : ''} ${direction === 'up' ? 'is-up' : ''}`}>
       <button
         ref={triggerRef}
         id={id}

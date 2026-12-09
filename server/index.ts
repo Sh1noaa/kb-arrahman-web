@@ -8,16 +8,24 @@ import {
   db,
   initDatabase,
   cleanExpiredSessions,
+  syncDbFromRemote,
+  syncDbToRemote,
   ROOT_DIR,
   SPMB_UPLOAD_DIR,
   DOCS_UPLOAD_DIR,
   PRESTASI_UPLOAD_DIR,
 } from './db.js';
 import {
+  deleteStoredFile,
+  persistFile,
+  readStoredFile,
+  USE_BLOB_STORAGE,
+  type MediaFolder,
+} from './storage.js';
+import {
   generateSessionToken,
   hashPassword,
   hashToken,
-  maskDisplayName,
   verifyPassword,
 } from './auth.js';
 import {
@@ -200,36 +208,53 @@ function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction): vo
   next();
 }
 
-function serveSafePublicMedia(dir: string) {
-  return (req: Request, res: Response) => {
+function serveSafePublicMedia(folder: MediaFolder, dir: string) {
+  return async (req: Request, res: Response) => {
     const raw = String(req.params.filename || '');
     const safeName = path.basename(raw);
     if (!safeName || safeName !== raw || safeName.startsWith('.')) {
       res.status(400).json({ error: 'Nama berkas tidak valid.' });
       return;
     }
-    const fullPath = path.join(dir, safeName);
-    if (!fs.existsSync(fullPath)) {
+    const stored = await readStoredFile(folder, dir, safeName);
+    if (!stored) {
       res.status(404).json({ error: 'Berkas tidak ditemukan.' });
       return;
     }
-    res.setHeader('Content-Type', contentTypeForExt(safeName));
+    res.setHeader('Content-Type', stored.contentType || contentTypeForExt(safeName));
     res.setHeader('Cache-Control', 'public, max-age=86400');
-    res.sendFile(fullPath);
+    res.send(stored.buffer);
   };
 }
 
 // Public uploaded media ONLY for docs & prestasi (SPMB files stay strictly private behind auth)
-app.get('/media/docs/:filename', serveSafePublicMedia(DOCS_UPLOAD_DIR));
-app.get('/media/prestasi/:filename', serveSafePublicMedia(PRESTASI_UPLOAD_DIR));
+app.get('/media/docs/:filename', serveSafePublicMedia('docs', DOCS_UPLOAD_DIR));
+app.get('/media/prestasi/:filename', serveSafePublicMedia('prestasi', PRESTASI_UPLOAD_DIR));
+
+// Synchronize latest persistent SQLite snapshot from private Vercel Blob before handling API traffic
+app.use('/api', async (req, res, next) => {
+  if (req.path.startsWith('/admin') || req.path === '/spmb/status' || req.path.startsWith('/auth')) {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  }
+  if (req.path === '/health') {
+    next();
+    return;
+  }
+  try {
+    await syncDbFromRemote();
+  } catch (err) {
+    console.error('[DB-SYNC-READ]', err);
+  }
+  next();
+});
 
 // Health check
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, service: 'kb-arrahman-api' });
+  res.json({ ok: true, service: 'kb-arrahman-api', storage: USE_BLOB_STORAGE ? 'vercel-blob' : 'local-sqlite' });
 });
 
 // Admin authentication
-app.post('/api/auth/login', rateLimit('login', 20, 15 * 60 * 1000), (req, res) => {
+app.post('/api/auth/login', rateLimit('login', 20, 15 * 60 * 1000), async (req, res) => {
   const username = cleanText(req.body?.username, 80);
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
@@ -258,6 +283,7 @@ app.post('/api/auth/login', rateLimit('login', 20, 15 * 60 * 1000), (req, res) =
   db.prepare(
     'INSERT INTO sessions (token_hash, admin_id, expires_at, created_at) VALUES (?, ?, ?, ?)'
   ).run(tokenHash, admin.id, expiresAt.toISOString(), now.toISOString());
+  await syncDbToRemote();
 
   res.cookie(SESSION_COOKIE, token, {
     httpOnly: true,
@@ -276,10 +302,11 @@ app.post('/api/auth/login', rateLimit('login', 20, 15 * 60 * 1000), (req, res) =
   });
 });
 
-app.post('/api/auth/logout', (req, res) => {
+app.post('/api/auth/logout', async (req, res) => {
   const rawToken = req.cookies?.[SESSION_COOKIE];
   if (typeof rawToken === 'string' && rawToken.length >= 32) {
     db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(rawToken));
+    await syncDbToRemote();
   }
   res.clearCookie(SESSION_COOKIE, { path: '/' });
   res.json({ ok: true });
@@ -307,7 +334,7 @@ app.get('/api/auth/me', requireAdmin, (req: AuthedRequest, res) => {
   res.json({ admin: req.admin });
 });
 
-app.patch('/api/admin/account', requireAdmin, (req: AuthedRequest, res) => {
+app.patch('/api/admin/account', requireAdmin, async (req: AuthedRequest, res) => {
   const adminId = req.admin!.id;
   const displayName = cleanText(req.body?.display_name, 80);
   const username = cleanText(req.body?.username, 50);
@@ -360,6 +387,7 @@ app.patch('/api/admin/account', requireAdmin, (req: AuthedRequest, res) => {
   db.prepare(
     'UPDATE admins SET username = ?, display_name = ?, password_hash = ?, updated_at = ? WHERE id = ?'
   ).run(nextUsername, nextDisplay, nextHash, now, adminId);
+  await syncDbToRemote();
 
   res.json({
     admin: { id: adminId, username: nextUsername, display_name: nextDisplay },
@@ -372,7 +400,7 @@ app.get('/api/admin/whatsapp-settings', requireAdmin, (_req, res) => {
   res.json({ settings: getWaPublicSettings() });
 });
 
-app.patch('/api/admin/whatsapp-settings', requireAdmin, (req, res) => {
+app.patch('/api/admin/whatsapp-settings', requireAdmin, async (req, res) => {
   try {
     const settings = saveWaSettings({
       provider: cleanText(req.body?.provider, 30) || 'off',
@@ -382,6 +410,7 @@ app.patch('/api/admin/whatsapp-settings', requireAdmin, (req, res) => {
       webhook_url: typeof req.body?.webhook_url === 'string' ? req.body.webhook_url : '',
       meta_phone_id: cleanText(req.body?.meta_phone_id, 60),
     });
+    await syncDbToRemote();
     res.json({
       settings,
       message: settings.enabled
@@ -402,6 +431,7 @@ app.post('/api/admin/whatsapp-test', requireAdmin, async (_req, res) => {
   ].join('\n');
 
   const result = await sendWhatsAppNotification(testMsg, { event: 'spmb.test' });
+  await syncDbToRemote();
   const settings = getWaPublicSettings();
   if (!result.ok) {
     res.status(400).json({ error: result.detail, settings });
@@ -457,7 +487,7 @@ app.post(
     { name: 'file_kk', maxCount: 1 },
     { name: 'file_ktp_ortu', maxCount: 1 },
   ]),
-  (req, res) => {
+  async (req, res) => {
     const uploaded = (req.files || {}) as Record<string, Express.Multer.File[]>;
 
     const cleanupUploaded = () => {
@@ -555,6 +585,13 @@ app.post(
         }
       }
 
+      // Persist private KK & KTP files to Blob before committing row, and refresh DB after upload stream finishes
+      await Promise.all([
+        persistFile('spmb', SPMB_UPLOAD_DIR, file_kk),
+        persistFile('spmb', SPMB_UPLOAD_DIR, file_ktp_ortu),
+      ]);
+      await syncDbFromRemote();
+
       const kode_pendaftaran = generateSpmbCode();
       const now = new Date().toISOString();
 
@@ -609,6 +646,7 @@ app.post(
         now,
         now
       );
+      await syncDbToRemote();
 
       const waAutoEnabled = isWaAutoNotifyConfigured();
       notifySpmbToAdminWhatsApp({
@@ -697,7 +735,8 @@ app.get('/api/spmb/status', rateLimit('spmb-status', 40, 15 * 60 * 1000), (req, 
   res.json({
     result: {
       kode_pendaftaran: row.kode_pendaftaran,
-      nama_samaran: maskDisplayName(row.nama_lengkap),
+      nama_lengkap: row.nama_lengkap,
+      nama_samaran: row.nama_lengkap,
       status: row.status,
       catatan_admin: row.catatan_admin,
       created_at: row.created_at,
@@ -856,7 +895,7 @@ app.get('/api/admin/spmb/export/csv', requireAdmin, (_req, res) => {
   res.send(csv);
 });
 
-app.get('/api/admin/spmb/:id/file/:field', requireAdmin, (req, res) => {
+app.get('/api/admin/spmb/:id/file/:field', requireAdmin, async (req, res) => {
   const id = Number(req.params.id);
   const field = String(req.params.field || '');
   if (!Number.isInteger(id) || id < 1 || !VALID_SPMB_FILE_FIELDS.has(field)) {
@@ -882,8 +921,8 @@ app.get('/api/admin/spmb/:id/file/:field', requireAdmin, (req, res) => {
   }
 
   const safeName = path.basename(stored);
-  const fullPath = path.join(SPMB_UPLOAD_DIR, safeName);
-  if (!fs.existsSync(fullPath)) {
+  const fileData = await readStoredFile('spmb', SPMB_UPLOAD_DIR, safeName);
+  if (!fileData) {
     res.status(404).json({ error: 'Berkas tidak ditemukan di server.' });
     return;
   }
@@ -893,16 +932,16 @@ app.get('/api/admin/spmb/:id/file/:field', requireAdmin, (req, res) => {
   const label = field.replace('file_', '');
   const friendlyName = `${row.kode_pendaftaran}-${label}${ext}`;
 
-  res.setHeader('Content-Type', contentTypeForExt(safeName));
+  res.setHeader('Content-Type', fileData.contentType || contentTypeForExt(safeName));
   res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader(
     'Content-Disposition',
     `${download ? 'attachment' : 'inline'}; filename="${friendlyName}"`
   );
-  res.sendFile(fullPath);
+  res.send(fileData.buffer);
 });
 
-app.patch('/api/admin/spmb/:id', requireAdmin, (req, res) => {
+app.patch('/api/admin/spmb/:id', requireAdmin, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id < 1) {
     res.status(400).json({ error: 'ID pendaftar tidak valid.' });
@@ -932,12 +971,13 @@ app.patch('/api/admin/spmb/:id', requireAdmin, (req, res) => {
   db.prepare(
     'UPDATE spmb_requests SET status = ?, catatan_admin = ?, updated_at = ? WHERE id = ?'
   ).run(nextStatus, catatan_admin, now, id);
+  await syncDbToRemote();
 
   const updated = db.prepare('SELECT * FROM spmb_requests WHERE id = ?').get(id);
   res.json({ item: updated, message: 'Status pendaftaran berhasil diperbarui.' });
 });
 
-app.delete('/api/admin/spmb/:id', requireAdmin, (req, res) => {
+app.delete('/api/admin/spmb/:id', requireAdmin, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id < 1) {
     res.status(400).json({ error: 'ID pendaftar tidak valid.' });
@@ -954,10 +994,13 @@ app.delete('/api/admin/spmb/:id', requireAdmin, (req, res) => {
   }
 
   db.prepare('DELETE FROM spmb_requests WHERE id = ?').run(id);
-  safeDeleteFile(SPMB_UPLOAD_DIR, row.file_kk);
-  safeDeleteFile(SPMB_UPLOAD_DIR, row.file_ktp_ortu);
-  safeDeleteFile(SPMB_UPLOAD_DIR, row.file_akta);
-  safeDeleteFile(SPMB_UPLOAD_DIR, row.file_foto_anak);
+  await syncDbToRemote();
+  await Promise.all([
+    deleteStoredFile('spmb', SPMB_UPLOAD_DIR, row.file_kk),
+    deleteStoredFile('spmb', SPMB_UPLOAD_DIR, row.file_ktp_ortu),
+    deleteStoredFile('spmb', SPMB_UPLOAD_DIR, row.file_akta),
+    deleteStoredFile('spmb', SPMB_UPLOAD_DIR, row.file_foto_anak),
+  ]);
 
   res.json({ ok: true, message: 'Data pendaftar SPMB berhasil dihapus.' });
 });
@@ -974,7 +1017,7 @@ app.post(
   '/api/admin/documentation',
   requireAdmin,
   docsImageUpload.single('image'),
-  (req, res) => {
+  async (req, res) => {
     const file = req.file;
     const cleanup = () => {
       if (file) safeDeleteFile(DOCS_UPLOAD_DIR, file.filename);
@@ -1009,6 +1052,7 @@ app.post(
         return;
       }
 
+      await persistFile('docs', DOCS_UPLOAD_DIR, file.filename);
       const image_url = `/media/docs/${file.filename}`;
       const now = new Date().toISOString();
       const result = db
@@ -1029,6 +1073,7 @@ app.post(
           now
         );
 
+      await syncDbToRemote();
       const item = db
         .prepare('SELECT * FROM documentation WHERE id = ?')
         .get(Number(result.lastInsertRowid));
@@ -1045,7 +1090,7 @@ app.patch(
   '/api/admin/documentation/:id',
   requireAdmin,
   docsImageUpload.single('image'),
-  (req, res) => {
+  async (req, res) => {
     const id = Number(req.params.id);
     const file = req.file;
     const cleanup = () => {
@@ -1115,6 +1160,9 @@ app.patch(
       return;
     }
 
+    if (file) {
+      await persistFile('docs', DOCS_UPLOAD_DIR, file.filename);
+    }
     const image_url = file ? `/media/docs/${file.filename}` : existing.image_url;
     const image_filename = file ? file.filename : existing.image_filename;
     const now = new Date().toISOString();
@@ -1136,8 +1184,9 @@ app.patch(
       id
     );
 
+    await syncDbToRemote();
     if (file && existing.image_filename) {
-      safeDeleteFile(DOCS_UPLOAD_DIR, existing.image_filename);
+      await deleteStoredFile('docs', DOCS_UPLOAD_DIR, existing.image_filename);
     }
 
     const updated = db.prepare('SELECT * FROM documentation WHERE id = ?').get(id);
@@ -1145,7 +1194,7 @@ app.patch(
   }
 );
 
-app.delete('/api/admin/documentation/:id', requireAdmin, (req, res) => {
+app.delete('/api/admin/documentation/:id', requireAdmin, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id < 1) {
     res.status(400).json({ error: 'ID dokumentasi tidak valid.' });
@@ -1162,8 +1211,9 @@ app.delete('/api/admin/documentation/:id', requireAdmin, (req, res) => {
   }
 
   db.prepare('DELETE FROM documentation WHERE id = ?').run(id);
+  await syncDbToRemote();
   if (existing.image_filename) {
-    safeDeleteFile(DOCS_UPLOAD_DIR, existing.image_filename);
+    await deleteStoredFile('docs', DOCS_UPLOAD_DIR, existing.image_filename);
   }
   res.json({ ok: true, message: 'Dokumentasi berhasil dihapus.' });
 });
@@ -1180,7 +1230,7 @@ app.post(
   '/api/admin/achievements',
   requireAdmin,
   prestasiImageUpload.single('image'),
-  (req, res) => {
+  async (req, res) => {
     const file = req.file;
     const cleanup = () => {
       if (file) safeDeleteFile(PRESTASI_UPLOAD_DIR, file.filename);
@@ -1219,6 +1269,9 @@ app.post(
         return;
       }
 
+      if (file) {
+        await persistFile('prestasi', PRESTASI_UPLOAD_DIR, file.filename);
+      }
       const image_url = file ? `/media/prestasi/${file.filename}` : '';
       const image_filename = file ? file.filename : '';
       const now = new Date().toISOString();
@@ -1244,6 +1297,7 @@ app.post(
           now
         );
 
+      await syncDbToRemote();
       const item = db
         .prepare('SELECT * FROM achievements WHERE id = ?')
         .get(Number(result.lastInsertRowid));
@@ -1260,7 +1314,7 @@ app.patch(
   '/api/admin/achievements/:id',
   requireAdmin,
   prestasiImageUpload.single('image'),
-  (req, res) => {
+  async (req, res) => {
     const id = Number(req.params.id);
     const file = req.file;
     const cleanup = () => {
@@ -1344,6 +1398,7 @@ app.patch(
     let image_url = existing.image_url;
     let image_filename = existing.image_filename;
     if (file) {
+      await persistFile('prestasi', PRESTASI_UPLOAD_DIR, file.filename);
       image_url = `/media/prestasi/${file.filename}`;
       image_filename = file.filename;
     } else if (removeImage) {
@@ -1372,8 +1427,9 @@ app.patch(
       id
     );
 
+    await syncDbToRemote();
     if ((file || removeImage) && existing.image_filename) {
-      safeDeleteFile(PRESTASI_UPLOAD_DIR, existing.image_filename);
+      await deleteStoredFile('prestasi', PRESTASI_UPLOAD_DIR, existing.image_filename);
     }
 
     const updated = db.prepare('SELECT * FROM achievements WHERE id = ?').get(id);
@@ -1381,7 +1437,7 @@ app.patch(
   }
 );
 
-app.delete('/api/admin/achievements/:id', requireAdmin, (req, res) => {
+app.delete('/api/admin/achievements/:id', requireAdmin, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id < 1) {
     res.status(400).json({ error: 'ID prestasi tidak valid.' });
@@ -1398,8 +1454,9 @@ app.delete('/api/admin/achievements/:id', requireAdmin, (req, res) => {
   }
 
   db.prepare('DELETE FROM achievements WHERE id = ?').run(id);
+  await syncDbToRemote();
   if (existing.image_filename) {
-    safeDeleteFile(PRESTASI_UPLOAD_DIR, existing.image_filename);
+    await deleteStoredFile('prestasi', PRESTASI_UPLOAD_DIR, existing.image_filename);
   }
   res.json({ ok: true, message: 'Data prestasi berhasil dihapus.' });
 });

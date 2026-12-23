@@ -5,6 +5,11 @@ import { CustomSelect, type CustomSelectOption } from './CustomSelect';
 import { formatDateTimeID, formatTanggalID, SCHOOL_INFO } from '../data/schoolData';
 import { compressImageIfNeeded } from '../utils/compressImage';
 import { downloadReceiptPng } from '../utils/receiptPng';
+import {
+  getChildDateBounds,
+  getParentDateBounds,
+  validateSpmbFields,
+} from '../utils/spmbValidation';
 import type { SpmbReceipt, SpmbStatus, SpmbStatusCheck } from '../types';
 
 const MAX_MB = 5;
@@ -491,54 +496,11 @@ export function SpmbSection() {
     setErrorField('');
 
     const anakKeNum = Number(form.anak_ke);
-    const cleanPhone = form.no_hp_ortu.trim().replace(/\s+/g, '');
+    const cleanPhone = form.no_hp_ortu.trim().replace(/[\s()-]/g, '');
 
-    if (form.nama_lengkap.trim().length < 2) {
-      raiseFormError('Nama lengkap peserta didik wajib diisi (minimal 2 huruf).', 'nama_lengkap');
-      return;
-    }
-    if (!form.nama_panggilan.trim()) {
-      raiseFormError('Nama panggilan peserta didik wajib diisi.', 'nama_panggilan');
-      return;
-    }
-    if (!form.tempat_lahir.trim()) {
-      raiseFormError('Tempat lahir peserta didik wajib diisi.', 'tempat_lahir');
-      return;
-    }
-    if (!form.tanggal_lahir) {
-      raiseFormError('Tanggal lahir peserta didik wajib dipilih.', 'tanggal_lahir');
-      return;
-    }
-    if (!Number.isInteger(anakKeNum) || anakKeNum < 1 || anakKeNum > 20) {
-      raiseFormError('Urutan anak ke- wajib diisi dengan angka 1 sampai 20.', 'anak_ke');
-      return;
-    }
-    if (!form.kewarganegaraan.trim()) {
-      raiseFormError('Kewarganegaraan peserta didik wajib diisi.', 'kewarganegaraan');
-      return;
-    }
-    if (form.alamat_lengkap.trim().length < 5) {
-      raiseFormError('Alamat rumah wajib diisi dengan lengkap.', 'alamat_lengkap');
-      return;
-    }
-    if (form.nama_ortu.trim().length < 2) {
-      raiseFormError('Nama lengkap orang tua / wali wajib diisi.', 'nama_ortu');
-      return;
-    }
-    if (!form.tempat_lahir_ortu.trim()) {
-      raiseFormError('Tempat lahir orang tua / wali wajib diisi.', 'tempat_lahir_ortu');
-      return;
-    }
-    if (!form.tanggal_lahir_ortu) {
-      raiseFormError('Tanggal lahir orang tua / wali wajib dipilih.', 'tanggal_lahir_ortu');
-      return;
-    }
-    if (!/^[0-9+()-]{9,20}$/.test(cleanPhone)) {
-      raiseFormError('Nomor telepon orang tua / wali wajib diisi (9-15 digit).', 'no_hp_ortu');
-      return;
-    }
-    if (!form.pekerjaan_ortu.trim()) {
-      raiseFormError('Pekerjaan orang tua / wali wajib diisi.', 'pekerjaan_ortu');
+    const fieldErr = validateSpmbFields(form);
+    if (fieldErr) {
+      raiseFormError(fieldErr.message, fieldErr.field);
       return;
     }
     if (!fileKk.file) {
@@ -1083,6 +1045,8 @@ export function SpmbSection() {
                       <input
                         id="tanggal_lahir"
                         type="date"
+                        min={getChildDateBounds().min}
+                        max={getChildDateBounds().max}
                         required
                         aria-invalid={errorField === 'tanggal_lahir'}
                         className={`input ${errorField === 'tanggal_lahir' ? 'is-invalid' : ''}`}
@@ -1121,8 +1085,9 @@ export function SpmbSection() {
                       <input
                         id="anak_ke"
                         type="number"
+                        inputMode="numeric"
                         min={1}
-                        max={20}
+                        max={15}
                         required
                         aria-invalid={errorField === 'anak_ke'}
                         className={`input ${errorField === 'anak_ke' ? 'is-invalid' : ''}`}
@@ -1206,6 +1171,8 @@ export function SpmbSection() {
                       <input
                         id="tanggal_lahir_ortu"
                         type="date"
+                        min={getParentDateBounds().min}
+                        max={getParentDateBounds().max}
                         required
                         aria-invalid={errorField === 'tanggal_lahir_ortu'}
                         className={`input ${errorField === 'tanggal_lahir_ortu' ? 'is-invalid' : ''}`}
@@ -1232,6 +1199,7 @@ export function SpmbSection() {
                       <input
                         id="no_hp_ortu"
                         type="tel"
+                        inputMode="tel"
                         required
                         aria-invalid={errorField === 'no_hp_ortu'}
                         className={`input ${errorField === 'no_hp_ortu' ? 'is-invalid' : ''}`}
@@ -1317,7 +1285,7 @@ export function SpmbSection() {
                               <span className="field-hint">
                                 {fileKk.file
                                   ? `${formatFileSize(fileKk.file.size)} · Siap dikirim`
-                                  : 'Pilih Foto (JPG/PNG) atau Dokumen PDF'}
+                                  : 'Pilih salah satu: Foto (JPG/PNG) atau Dokumen PDF'}
                               </span>
                             </span>
                           </span>
@@ -1330,6 +1298,7 @@ export function SpmbSection() {
                               <ImageMiniIcon />
                               <span>Pilih Foto</span>
                             </button>
+                            <span className="file-drop-or" aria-hidden="true">atau</span>
                             <button
                               type="button"
                               className="file-drop-btn file-drop-btn--pdf"
@@ -1408,7 +1377,7 @@ export function SpmbSection() {
                               <span className="field-hint">
                                 {fileKtp.file
                                   ? `${formatFileSize(fileKtp.file.size)} · Siap dikirim`
-                                  : 'Pilih Foto (JPG/PNG) atau Dokumen PDF'}
+                                  : 'Pilih salah satu: Foto (JPG/PNG) atau Dokumen PDF'}
                               </span>
                             </span>
                           </span>
@@ -1421,6 +1390,7 @@ export function SpmbSection() {
                               <ImageMiniIcon />
                               <span>Pilih Foto</span>
                             </button>
+                            <span className="file-drop-or" aria-hidden="true">atau</span>
                             <button
                               type="button"
                               className="file-drop-btn file-drop-btn--pdf"

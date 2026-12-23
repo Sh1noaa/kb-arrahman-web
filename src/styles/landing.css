@@ -2902,14 +2902,28 @@
 
 .file-drop-actions {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+
+.file-drop-or {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--ink-500);
+  text-transform: lowercase;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid #cde4f6;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .file-drop-actions .file-drop-btn {
-  padding: 7px 8px;
-  font-size: 0.74rem;
-  gap: 5px;
+  padding: 7px 6px;
+  font-size: 0.73rem;
+  gap: 4px;
   white-space: nowrap;
 }
 

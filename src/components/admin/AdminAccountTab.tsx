@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  fetchAdminSecurityLogs,
   fetchAdminWaSettings,
   testAdminWaNotification,
   updateAdminAccount,
@@ -9,7 +10,7 @@ import { formatDateTimeID, SCHOOL_INFO } from '../../data/schoolData';
 import { WhatsAppIcon } from '../BrandIcons';
 import { CustomSelect } from '../CustomSelect';
 import { SaveIcon, SendIcon, WA_PROVIDER_OPTIONS } from './AdminOptions';
-import type { AdminUser, WaProvider, WaPublicSettings } from '../../types';
+import type { AdminUser, SecurityLogItem, WaProvider, WaPublicSettings } from '../../types';
 
 interface AdminAccountTabProps {
   admin: AdminUser;
@@ -78,9 +79,15 @@ export function AdminAccountTab({ admin, onUpdated, onNotify }: AdminAccountTabP
   const [waSaving, setWaSaving] = useState(false);
   const [waTesting, setWaTesting] = useState(false);
   const [waError, setWaError] = useState('');
+  const [secLogs, setSecLogs] = useState<SecurityLogItem[]>([]);
 
   useEffect(() => {
     let alive = true;
+    fetchAdminSecurityLogs()
+      .then((logs) => {
+        if (alive) setSecLogs(logs);
+      })
+      .catch(() => {});
     fetchAdminWaSettings()
       .then((s) => {
         if (!alive) return;
@@ -108,9 +115,15 @@ export function AdminAccountTab({ admin, onUpdated, onNotify }: AdminAccountTabP
       setError('Masukkan kata sandi saat ini untuk konfirmasi.');
       return;
     }
-    if (newPassword && newPassword.length < 8) {
-      setError('Kata sandi baru minimal 8 karakter.');
-      return;
+    if (newPassword) {
+      if (newPassword.length < 8) {
+        setError('Kata sandi baru minimal 8 karakter.');
+        return;
+      }
+      if (!/[A-Z]/.test(newPassword) || !/[a-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
+        setError('Kata sandi baru wajib mengandung huruf besar, huruf kecil, dan angka.');
+        return;
+      }
     }
     if (newPassword !== confirmPassword) {
       setError('Konfirmasi kata sandi baru tidak cocok.');
@@ -378,7 +391,7 @@ export function AdminAccountTab({ admin, onUpdated, onNotify }: AdminAccountTabP
               type="password"
               autoComplete="new-password"
               className="input"
-              placeholder="Minimal 8 karakter"
+              placeholder="Min. 8 karakter (huruf besar, kecil & angka)"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
             />
@@ -408,6 +421,60 @@ export function AdminAccountTab({ admin, onUpdated, onNotify }: AdminAccountTabP
             </button>
           </div>
         </form>
+      </div>
+
+      <div className="panel-card" style={{ gridColumn: '1 / -1' }}>
+        <div className="panel-card-head">
+          <div>
+            <h2>Log Aktivitas Keamanan</h2>
+            <p className="panel-card-sub">
+              Catatan login berhasil, percobaan gagal, penguncian akun, dan perubahan penting terbaru.
+            </p>
+          </div>
+          <span className="admin-npsn-chip num-tabular">{secLogs.length} catatan terbaru</span>
+        </div>
+        {secLogs.length === 0 ? (
+          <p style={{ fontSize: '0.85rem', color: 'var(--ink-500)' }}>
+            Belum ada catatan aktivitas keamanan.
+          </p>
+        ) : (
+          <div className="table-scroll">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th>Waktu</th>
+                  <th>Aktivitas</th>
+                  <th>Aktor</th>
+                  <th>Keterangan</th>
+                </tr>
+              </thead>
+              <tbody>
+                {secLogs.slice(0, 12).map((log) => (
+                  <tr key={log.id}>
+                    <td className="num-tabular" style={{ fontSize: '0.8rem', whiteSpace: 'nowrap' }}>
+                      {formatDateTimeID(log.created_at)}
+                    </td>
+                    <td>
+                      <span
+                        className={`status-chip ${
+                          log.event.includes('failed') || log.event.includes('locked') || log.event.includes('blocked')
+                            ? 'status-ditolak'
+                            : log.event === 'login_success'
+                              ? 'status-diterima'
+                              : 'status-diverifikasi'
+                        }`}
+                      >
+                        {log.event}
+                      </span>
+                    </td>
+                    <td>{log.actor || '-'}</td>
+                    <td style={{ fontSize: '0.83rem', color: 'var(--ink-700)' }}>{log.detail}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );

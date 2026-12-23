@@ -133,6 +133,15 @@ export interface AdminUser {
   display_name: string;
 }
 
+export interface SecurityLogItem {
+  id: number;
+  event: string;
+  actor: string;
+  ip: string;
+  detail: string;
+  created_at: string;
+}
+
 export type WaProvider = 'off' | 'fonnte' | 'callmebot' | 'meta' | 'webhook';
 
 export interface WaPublicSettings {

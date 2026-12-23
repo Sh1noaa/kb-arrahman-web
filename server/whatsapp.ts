@@ -1,3 +1,4 @@
+import { decryptSecret, encryptSecret } from './auth.js';
 import { db, syncDbToRemote } from './db.js';
 
 export type WaProvider = 'off' | 'fonnte' | 'callmebot' | 'meta' | 'webhook';
@@ -84,7 +85,8 @@ export function getWaConfig(): WaConfig {
   const target_phone = normalizeWaPhone(
     getMeta('wa_target_phone') || process.env.WA_TARGET_PHONE || DEFAULT_WA_TARGET_PHONE
   );
-  const api_token = getMeta('wa_api_token') || (process.env.WA_API_TOKEN || '').trim();
+  const rawDbToken = getMeta('wa_api_token');
+  const api_token = decryptSecret(rawDbToken) || (process.env.WA_API_TOKEN || '').trim();
   const webhook_url = getMeta('wa_webhook_url') || (process.env.WA_WEBHOOK_URL || '').trim();
   const meta_phone_id = getMeta('wa_meta_phone_id') || (process.env.WA_META_PHONE_ID || '').trim();
 
@@ -201,7 +203,7 @@ export function saveWaSettings(input: {
   if (input.clear_token) {
     setMeta('wa_api_token', '');
   } else if (typeof input.api_token === 'string' && input.api_token.trim().length > 0) {
-    setMeta('wa_api_token', input.api_token.trim());
+    setMeta('wa_api_token', encryptSecret(input.api_token.trim()));
   }
 
   return getWaPublicSettings();

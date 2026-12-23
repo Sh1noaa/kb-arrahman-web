@@ -3,6 +3,7 @@ import type {
   AdminSummary,
   AdminUser,
   DocumentationItem,
+  SecurityLogItem,
   SpmbReceipt,
   SpmbRequestItem,
   SpmbStatus,
@@ -89,6 +90,12 @@ export async function updateAdminAccount(payload: {
     body: JSON.stringify(payload),
   });
   return parseJson<{ admin: AdminUser; message: string }>(res);
+}
+
+export async function fetchAdminSecurityLogs(): Promise<SecurityLogItem[]> {
+  const res = await fetch('/api/admin/security-logs', { credentials: 'include' });
+  const data = await parseJson<{ logs: SecurityLogItem[] }>(res);
+  return data.logs;
 }
 
 export async function fetchAdminWaSettings(): Promise<WaPublicSettings> {

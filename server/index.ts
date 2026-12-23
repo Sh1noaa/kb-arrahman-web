@@ -8,7 +8,11 @@ import {
   db,
   initDatabase,
   cleanExpiredSessions,
+  checkLoginLockout,
+  clearLoginFailures,
   commitDbMutation,
+  logSecurityEvent,
+  recordLoginFailure,
   syncDbFromRemote,
   syncDbToRemote,
   ROOT_DIR,
@@ -16,6 +20,7 @@ import {
   DOCS_UPLOAD_DIR,
   PRESTASI_UPLOAD_DIR,
 } from './db.js';
+import { validateServerSpmbFields, validateStrongPassword } from './validation.js';
 import {
   deleteStoredFile,
   persistFile,
@@ -50,6 +55,7 @@ initDatabase();
 cleanExpiredSessions();
 
 const app = express();
+app.disable('x-powered-by');
 app.set('trust proxy', 1);
 const PORT = Number(process.env.PORT || 3001);
 const SESSION_COOKIE = 'kbarrahman_admin_sid';
@@ -147,35 +153,76 @@ app.use(
         upgradeInsecureRequests: IS_PROD ? [] : null,
       },
     },
+    frameguard: { action: 'deny' },
+    hsts: IS_PROD ? { maxAge: 31536000, includeSubDomains: true } : false,
     crossOriginResourcePolicy: { policy: 'same-origin' },
     referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
   })
 );
+app.use((_req, res, next) => {
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  next();
+});
+
+// Block direct public probing of sensitive files, dotfiles, backups, or server directories
+const EXPOSED_PATH_RE =
+  /(^|\/)\.(env|git|htaccess|htpasswd|DS_Store)|(\.(sqlite|sqlite3|db|sql|bak|zip|tar|gz|log|map)$)|^\/(data|server|uploads)\//i;
+app.use((req, res, next) => {
+  if (EXPOSED_PATH_RE.test(req.path)) {
+    res.status(404).json({ error: 'Tidak ditemukan.' });
+    return;
+  }
+  next();
+});
+
 app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
 
-// Same-origin CSRF guard for cookie-authenticated mutating endpoints
+// Strict same-origin CORS & CSRF guard for cookie-authenticated endpoints
 app.use('/api', (req, res, next) => {
-  const isMutating = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
-  const isCookieProtected = req.path.startsWith('/admin') || req.path === '/auth/logout';
-  if (!isMutating || !isCookieProtected) {
-    next();
-    return;
-  }
   const expectedHost = (req.get('host') || '').toLowerCase();
   const origin = req.get('origin');
   const referer = req.get('referer');
-  const sourceHeader = origin || referer;
-  if (sourceHeader && expectedHost) {
-    try {
-      const parsed = new URL(sourceHeader);
-      if (parsed.host.toLowerCase() !== expectedHost) {
-        res.status(403).json({ error: 'Permintaan lintas origin ditolak demi keamanan.' });
+  const secFetchSite = (req.get('sec-fetch-site') || '').toLowerCase();
+  const isProtected = req.path.startsWith('/admin') || req.path.startsWith('/auth');
+  const isMutating = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+
+  if (req.method === 'OPTIONS') {
+    if (origin && expectedHost) {
+      try {
+        if (new URL(origin).host.toLowerCase() !== expectedHost) {
+          res.status(403).end();
+          return;
+        }
+      } catch {
+        res.status(403).end();
         return;
       }
-    } catch {
-      res.status(403).json({ error: 'Header origin tidak valid.' });
-      return;
+    }
+    res.status(204).end();
+    return;
+  }
+
+  if (isProtected && secFetchSite === 'cross-site') {
+    logSecurityEvent('csrf_blocked', 'unknown', req.ip || '', `Cross-site ${req.method} ${req.path}`);
+    res.status(403).json({ error: 'Permintaan lintas situs ditolak demi keamanan.' });
+    return;
+  }
+
+  if (isMutating && (req.path.startsWith('/admin') || req.path === '/auth/logout')) {
+    const sourceHeader = origin || referer;
+    if (sourceHeader && expectedHost) {
+      try {
+        const parsed = new URL(sourceHeader);
+        if (parsed.host.toLowerCase() !== expectedHost) {
+          logSecurityEvent('csrf_blocked', 'unknown', req.ip || '', `Origin mismatch ${sourceHeader}`);
+          res.status(403).json({ error: 'Permintaan lintas origin ditolak demi keamanan.' });
+          return;
+        }
+      } catch {
+        res.status(403).json({ error: 'Header origin tidak valid.' });
+        return;
+      }
     }
   }
   next();
@@ -311,9 +358,19 @@ app.get('/api/health', (_req, res) => {
 app.post('/api/auth/login', rateLimit('login', 20, 15 * 60 * 1000), async (req, res) => {
   const username = cleanText(req.body?.username, 80);
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
 
   if (!username || !password) {
     res.status(400).json({ error: 'Username dan kata sandi wajib diisi.' });
+    return;
+  }
+
+  const lockKey = `${username.toLowerCase()}|${clientIp}`;
+  const lockStatus = checkLoginLockout(lockKey);
+  if (lockStatus.locked) {
+    res.status(429).json({
+      error: `Terlalu banyak percobaan gagal login. Akun dikunci sementara selama ${lockStatus.retryMinutes} menit.`,
+    });
     return;
   }
 
@@ -324,10 +381,23 @@ app.post('/api/auth/login', rateLimit('login', 20, 15 * 60 * 1000), async (req, 
     | undefined;
 
   if (!admin || !verifyPassword(password, admin.password_hash)) {
-    res.status(401).json({ error: 'Username atau kata sandi salah.' });
+    const fail = recordLoginFailure(lockKey);
+    logSecurityEvent(
+      fail.lockedNow ? 'login_locked' : 'login_failed',
+      username,
+      clientIp,
+      fail.lockedNow ? 'Akun dikunci 15 menit setelah 5x gagal login' : `Gagal login ke-${fail.failures}`
+    );
+    await syncDbToRemote();
+    res.status(fail.lockedNow ? 429 : 401).json({
+      error: fail.lockedNow
+        ? 'Terlalu banyak percobaan gagal login (5x). Akun dikunci sementara selama 15 menit.'
+        : 'Username atau kata sandi salah.',
+    });
     return;
   }
 
+  clearLoginFailures(lockKey);
   cleanExpiredSessions();
   const token = generateSessionToken();
   const tokenHash = hashToken(token);
@@ -337,6 +407,7 @@ app.post('/api/auth/login', rateLimit('login', 20, 15 * 60 * 1000), async (req, 
   db.prepare(
     'INSERT INTO sessions (token_hash, admin_id, expires_at, created_at) VALUES (?, ?, ?, ?)'
   ).run(tokenHash, admin.id, expiresAt.toISOString(), now.toISOString());
+  logSecurityEvent('login_success', admin.username, clientIp, 'Berhasil masuk panel admin');
   await syncDbToRemote();
 
   res.cookie(SESSION_COOKIE, token, {
@@ -427,9 +498,12 @@ app.patch('/api/admin/account', requireAdmin, async (req: AuthedRequest, res) =>
     return;
   }
 
-  if (newPassword && newPassword.length < 8) {
-    res.status(400).json({ error: 'Kata sandi baru minimal 8 karakter.' });
-    return;
+  if (newPassword) {
+    const pwdErr = validateStrongPassword(newPassword);
+    if (pwdErr) {
+      res.status(400).json({ error: pwdErr });
+      return;
+    }
   }
 
   const dup = db
@@ -456,6 +530,12 @@ app.patch('/api/admin/account', requireAdmin, async (req: AuthedRequest, res) =>
     } else {
       db.prepare('DELETE FROM sessions WHERE admin_id = ?').run(adminId);
     }
+    logSecurityEvent(
+      'password_changed',
+      nextUsername,
+      req.ip || '',
+      'Kata sandi admin diubah dan sesi lama dicabut'
+    );
   }
   await syncDbToRemote();
 
@@ -463,6 +543,15 @@ app.patch('/api/admin/account', requireAdmin, async (req: AuthedRequest, res) =>
     admin: { id: adminId, username: nextUsername, display_name: nextDisplay },
     message: 'Pengaturan akun admin berhasil diperbarui.',
   });
+});
+
+app.get('/api/admin/security-logs', requireAdmin, (_req, res) => {
+  const logs = db
+    .prepare(
+      'SELECT id, event, actor, ip, detail, created_at FROM security_logs ORDER BY id DESC LIMIT 30'
+    )
+    .all();
+  res.json({ logs });
 });
 
 // Admin WhatsApp notification settings & live test
@@ -600,36 +689,28 @@ app.post(
       const tempat_lahir_ortu = cleanText(req.body?.tempat_lahir_ortu, 80);
       const tanggal_lahir_ortu = cleanText(req.body?.tanggal_lahir_ortu, 20);
       const agama_ortu = cleanText(req.body?.agama_ortu, 30);
-      const no_hp_ortu = cleanText(req.body?.no_hp_ortu, 25).replace(/\s+/g, '');
+      const no_hp_ortu = cleanText(req.body?.no_hp_ortu, 25).replace(/[\s()-]/g, '');
       const pekerjaan_ortu = cleanText(req.body?.pekerjaan_ortu, 100);
       const pendidikan_ortu = cleanText(req.body?.pendidikan_ortu, 60);
 
-      const errors: string[] = [];
-      if (nama_lengkap.length < 2) errors.push('Nama lengkap peserta didik wajib diisi.');
-      if (!nama_panggilan) errors.push('Nama panggilan peserta didik wajib diisi.');
-      if (!tempat_lahir) errors.push('Tempat lahir peserta didik wajib diisi.');
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal_lahir)) {
-        errors.push('Tanggal lahir peserta didik wajib diisi.');
-      }
-      if (jenis_kelamin !== 'Laki-laki' && jenis_kelamin !== 'Perempuan') {
-        errors.push('Jenis kelamin peserta didik wajib dipilih.');
-      }
-      if (!agama) errors.push('Agama peserta didik wajib dipilih.');
-      if (anak_ke < 1 || anak_ke > 20) errors.push('Urutan anak ke- wajib diisi dengan angka valid.');
-      if (alamat_lengkap.length < 5) errors.push('Alamat rumah wajib diisi lengkap.');
-      if (!kewarganegaraan) errors.push('Kewarganegaraan peserta didik wajib diisi.');
-
-      if (nama_ortu.length < 2) errors.push('Nama lengkap orang tua/wali wajib diisi.');
-      if (!tempat_lahir_ortu) errors.push('Tempat lahir orang tua/wali wajib diisi.');
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal_lahir_ortu)) {
-        errors.push('Tanggal lahir orang tua/wali wajib diisi.');
-      }
-      if (!agama_ortu) errors.push('Agama orang tua/wali wajib dipilih.');
-      if (!/^[0-9+()-]{9,20}$/.test(no_hp_ortu)) {
-        errors.push('Nomor telepon orang tua/wali wajib diisi (9-15 digit).');
-      }
-      if (!pekerjaan_ortu) errors.push('Pekerjaan orang tua/wali wajib diisi.');
-      if (!pendidikan_ortu) errors.push('Pendidikan terakhir orang tua/wali wajib dipilih.');
+      const errors = validateServerSpmbFields({
+        nama_lengkap,
+        nama_panggilan,
+        tempat_lahir,
+        tanggal_lahir,
+        jenis_kelamin,
+        agama,
+        anak_ke,
+        alamat_lengkap,
+        kewarganegaraan,
+        nama_ortu,
+        tempat_lahir_ortu,
+        tanggal_lahir_ortu,
+        agama_ortu,
+        no_hp_ortu,
+        pekerjaan_ortu,
+        pendidikan_ortu,
+      });
 
       if (!file_kk) errors.push('Fotocopy KK (PDF, JPEG, atau PNG) wajib diunggah.');
       if (!file_ktp_ortu) errors.push('Fotocopy KTP orang tua/wali (PDF, JPEG, atau PNG) wajib diunggah.');
@@ -1086,28 +1167,26 @@ app.patch('/api/admin/spmb/:id', requireAdmin, async (req, res) => {
       ? cleanText(req.body.pendidikan_ortu, 60)
       : String(existing.pendidikan_ortu || '');
 
-  if (nama_lengkap.length < 2) {
-    res.status(400).json({ error: 'Nama lengkap anak minimal 2 huruf.' });
-    return;
-  }
-  if (!nama_panggilan || !tempat_lahir || !/^\d{4}-\d{2}-\d{2}$/.test(tanggal_lahir)) {
-    res.status(400).json({ error: 'Nama panggilan dan tempat/tanggal lahir anak wajib valid.' });
-    return;
-  }
-  if (jenis_kelamin !== 'Laki-laki' && jenis_kelamin !== 'Perempuan') {
-    res.status(400).json({ error: 'Jenis kelamin tidak valid.' });
-    return;
-  }
-  if (!Number.isInteger(anak_ke) || anak_ke < 1 || anak_ke > 20) {
-    res.status(400).json({ error: 'Urutan anak ke- harus 1 sampai 20.' });
-    return;
-  }
-  if (alamat_lengkap.length < 5 || nama_ortu.length < 2) {
-    res.status(400).json({ error: 'Alamat rumah dan nama orang tua/wali wajib diisi lengkap.' });
-    return;
-  }
-  if (!/^[0-9+()-]{9,20}$/.test(no_hp_ortu)) {
-    res.status(400).json({ error: 'Nomor telepon orang tua/wali tidak valid (9-20 karakter).' });
+  const fieldErrors = validateServerSpmbFields({
+    nama_lengkap,
+    nama_panggilan,
+    tempat_lahir,
+    tanggal_lahir,
+    jenis_kelamin,
+    agama,
+    anak_ke,
+    alamat_lengkap,
+    kewarganegaraan,
+    nama_ortu,
+    tempat_lahir_ortu,
+    tanggal_lahir_ortu,
+    agama_ortu,
+    no_hp_ortu,
+    pekerjaan_ortu,
+    pendidikan_ortu,
+  });
+  if (fieldErrors.length > 0) {
+    res.status(400).json({ error: fieldErrors[0] });
     return;
   }
 
@@ -1186,6 +1265,7 @@ app.delete('/api/admin/spmb/:id', requireAdmin, async (req, res) => {
   }
 
   db.prepare('DELETE FROM spmb_requests WHERE id = ?').run(id);
+  logSecurityEvent('spmb_deleted', (req as AuthedRequest).admin?.username || 'admin', req.ip || '', `Menghapus SPMB ID #${id}`);
   await syncDbToRemote();
   await Promise.all([
     deleteStoredFile('spmb', SPMB_UPLOAD_DIR, row.file_kk),
@@ -1653,21 +1733,28 @@ app.delete('/api/admin/achievements/:id', requireAdmin, async (req, res) => {
   res.json({ ok: true, message: 'Data prestasi berhasil dihapus.' });
 });
 
-// Upload and general error handler
+// Upload and general error handler (never leak stack traces in production)
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   if (err instanceof multer.MulterError) {
     if (err.code === 'LIMIT_FILE_SIZE') {
       res.status(400).json({ error: 'Ukuran berkas melebihi batas maksimal 5 MB.' });
       return;
     }
-    res.status(400).json({ error: `Kesalahan unggah berkas: ${err.message}` });
+    res.status(400).json({ error: 'Gagal memproses berkas unggahan. Pastikan format dan ukuran sesuai.' });
     return;
   }
-  if (err instanceof Error) {
+  if (err instanceof Error && !IS_PROD) {
     res.status(400).json({ error: err.message });
     return;
   }
-  res.status(500).json({ error: 'Terjadi kesalahan pada server.' });
+  if (err instanceof Error) {
+    console.error('[SERVER-ERR]', err.message);
+    if (err.message.startsWith('Format berkas') || err.message.startsWith('Format foto')) {
+      res.status(400).json({ error: err.message });
+      return;
+    }
+  }
+  res.status(500).json({ error: 'Terjadi kesalahan pada server. Silakan coba lagi.' });
 });
 
 // Production static SPA serving (local Node server; on Vercel static dist/ is served by CDN)

@@ -150,6 +150,22 @@ export function initDatabase(): void {
       FOREIGN KEY (admin_id) REFERENCES admins(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS login_attempts (
+      attempt_key TEXT PRIMARY KEY,
+      failures INTEGER NOT NULL DEFAULT 0,
+      locked_until TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS security_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event TEXT NOT NULL,
+      actor TEXT NOT NULL DEFAULT '',
+      ip TEXT NOT NULL DEFAULT '',
+      detail TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS spmb_requests (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       kode_pendaftaran TEXT NOT NULL UNIQUE,
@@ -434,4 +450,62 @@ export function initDatabase(): void {
 export function cleanExpiredSessions(): void {
   const now = new Date().toISOString();
   db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
+}
+
+const MAX_LOGIN_FAILURES = 5;
+const LOCKOUT_MS = 15 * 60 * 1000; // 15 minutes
+
+export function checkLoginLockout(attemptKey: string): { locked: boolean; retryMinutes: number } {
+  const row = db
+    .prepare('SELECT failures, locked_until FROM login_attempts WHERE attempt_key = ?')
+    .get(attemptKey) as { failures: number; locked_until: string } | undefined;
+  if (!row || !row.locked_until) return { locked: false, retryMinutes: 0 };
+  const unlockAt = new Date(row.locked_until).getTime();
+  const remaining = unlockAt - Date.now();
+  if (remaining <= 0) {
+    db.prepare('DELETE FROM login_attempts WHERE attempt_key = ?').run(attemptKey);
+    return { locked: false, retryMinutes: 0 };
+  }
+  return { locked: true, retryMinutes: Math.max(1, Math.ceil(remaining / 60000)) };
+}
+
+export function recordLoginFailure(attemptKey: string): { lockedNow: boolean; failures: number } {
+  const now = new Date();
+  const row = db
+    .prepare('SELECT failures FROM login_attempts WHERE attempt_key = ?')
+    .get(attemptKey) as { failures: number } | undefined;
+  const nextFailures = (row?.failures || 0) + 1;
+  const lockedUntil =
+    nextFailures >= MAX_LOGIN_FAILURES ? new Date(now.getTime() + LOCKOUT_MS).toISOString() : '';
+  db.prepare(
+    `INSERT INTO login_attempts (attempt_key, failures, locked_until, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(attempt_key) DO UPDATE SET
+       failures = excluded.failures,
+       locked_until = excluded.locked_until,
+       updated_at = excluded.updated_at`
+  ).run(attemptKey, nextFailures, lockedUntil, now.toISOString());
+  return { lockedNow: nextFailures >= MAX_LOGIN_FAILURES, failures: nextFailures };
+}
+
+export function clearLoginFailures(attemptKey: string): void {
+  db.prepare('DELETE FROM login_attempts WHERE attempt_key = ?').run(attemptKey);
+}
+
+export function logSecurityEvent(
+  event: string,
+  actor: string,
+  ip: string,
+  detail: string
+): void {
+  try {
+    db.prepare(
+      'INSERT INTO security_logs (event, actor, ip, detail, created_at) VALUES (?, ?, ?, ?, ?)'
+    ).run(event.slice(0, 40), actor.slice(0, 80), ip.slice(0, 64), detail.slice(0, 240), new Date().toISOString());
+    db.prepare(
+      'DELETE FROM security_logs WHERE id NOT IN (SELECT id FROM security_logs ORDER BY id DESC LIMIT 200)'
+    ).run();
+  } catch {
+    // Never break request flow if logging fails
+  }
 }

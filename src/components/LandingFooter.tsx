@@ -94,8 +94,9 @@ export function LandingFooter() {
       {/* Deep cobalt-navy bottom accent bar with official WhatsApp contact */}
       <div className="ar-footer-bar">
         <div className="container ar-footer-bar-inner num-tabular">
-          <span>
+          <span className="ar-footer-legal">
             &copy; {year} {SCHOOL_INFO.namaFormal} · Izin Operasional: {SCHOOL_INFO.izinOperasional}
+            <span className="ar-footer-dev"> · Dev: Razief Afkar Rusli</span>
           </span>
           <a
             href={SCHOOL_INFO.kontakWaUrl}

@@ -3501,6 +3501,13 @@
   font-weight: 600;
 }
 
+.ar-footer-dev {
+  font-size: 0.72rem;
+  opacity: 0.68;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
 .ar-footer-wa-link {
   display: inline-flex;
   align-items: center;
@@ -4265,7 +4272,14 @@
   .ar-footer-bar-inner {
     font-size: 0.75rem;
   }
-  .ar-footer-wa-link {
+  .ar-footer-dev {
+  font-size: 0.72rem;
+  opacity: 0.68;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.ar-footer-wa-link {
     width: 100%;
     justify-content: center;
   }
